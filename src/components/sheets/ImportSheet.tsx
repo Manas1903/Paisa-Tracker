@@ -1,10 +1,10 @@
 "use client";
 
 import { AnimatePresence, motion } from "motion/react";
-import { FileUp, Loader2, Lock, X } from "lucide-react";
+import { FileUp, Loader2, Lock, Trash2, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { CATEGORIES, expenseAmount, type Txn } from "@/lib/data";
-import { fmt } from "@/lib/format";
+import { CATEGORIES, expenseAmount, importBatches, type Txn } from "@/lib/data";
+import { fmt, fmtDate } from "@/lib/format";
 import { CheckCircle2, AlertTriangle } from "lucide-react";
 import { SOURCES, checkStatement, guessCard, parsePdf, parseTable, toDrafts, type Draft, type Source } from "@/lib/statements/parse";
 import { PasswordNeeded, readStatement } from "@/lib/statements/read";
@@ -16,11 +16,16 @@ const CATS = [...CATEGORIES.map((c) => c.name), "Health", "Other", "Salary", "In
 const LEARN_KEY = STORAGE.merchantCategory;
 const fmt2 = (n: number) => `₹${n.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const loadLearned = (): Record<string, string> => { try { return JSON.parse(localStorage.getItem(LEARN_KEY) ?? "{}"); } catch { return {}; } };
+const loadSalaryFrom = () => { try { return localStorage.getItem(STORAGE.salaryFrom) ?? ""; } catch { return ""; } };
 
 /** Upload a bank/card statement → review every row → import. The file is read on the device only. */
-export function ImportSheet({ open, onClose, existing, onImport, cards, onAddCard }: {
-  open: boolean; onClose: () => void; existing: Txn[]; onImport: (ts: Txn[]) => Promise<boolean>; cards: string[]; onAddCard: (name: string) => void;
+export function ImportSheet({ open, onClose, existing, onImport, onDeleteImport, cards, onAddCard }: {
+  open: boolean; onClose: () => void; existing: Txn[]; onImport: (ts: Txn[], label: string) => Promise<boolean>;
+  onDeleteImport: (importId: string) => Promise<void>; cards: string[]; onAddCard: (name: string) => void;
 }) {
+  const [confirmDel, setConfirmDel] = useState<string | null>(null);
+  const [salaryFrom, setSalaryFrom] = useState(loadSalaryFrom);
+  const batches = useMemo(() => importBatches(existing), [existing]);
   const [account, setAccount] = useState("");
 
   const [source, setSource] = useState<Source>("hdfc-bank");
@@ -52,7 +57,7 @@ export function ImportSheet({ open, onClose, existing, onImport, cards, onAddCar
       setCheck(c); setIsCard(card); setBillTotal("");
       const acct = card ? account || guessCard(SOURCES.find((x) => x.id === source)!.label, cards) : "";
       setAccount(acct);
-      setRows(toDrafts(parsed.lines, card, existing, loadLearned(), { account: acct, cards }).map((d, i) =>
+      setRows(toDrafts(parsed.lines, card, existing, loadLearned(), { account: acct, cards, salaryFrom: salaryFrom.split(",") }).map((d, i) =>
         ({ ...d, id: crypto.randomUUID(), ...(c.badRows.includes(i) ? { note: "Check this row: balance doesn't add up" } : {}) })));
       setNeedPw("");
     } catch (e) {
@@ -80,7 +85,7 @@ export function ImportSheet({ open, onClose, existing, onImport, cards, onAddCar
     const learned = loadLearned();
     for (const r of picked) learned[r.merchant.toLowerCase()] = r.category;
     try { localStorage.setItem(LEARN_KEY, JSON.stringify(learned)); } catch {}
-    const ok = await onImport(picked.map((r): Txn => ({ id: r.id, date: r.date, amount: r.amount, type: r.type, category: r.category, merchant: r.merchant, mode: r.mode, account: r.account, isRefund: r.isRefund })));
+    const ok = await onImport(picked.map((r): Txn => ({ id: r.id, date: r.date, amount: r.amount, type: r.type, category: r.category, merchant: r.merchant, mode: r.mode, account: r.account, isRefund: r.isRefund })), file?.name ?? "Statement");
     setBusy(false);
     if (ok) { setRows(null); setFile(null); setPassword(""); onClose(); }
   }
@@ -108,6 +113,10 @@ export function ImportSheet({ open, onClose, existing, onImport, cards, onAddCar
                     </button>
                   ))}
                 </div>
+                <label className="block text-xs font-semibold text-ink2">Salary comes from <span className="font-normal text-ink3">(optional, comma separated; only these credits count as salary)</span>
+                  <input value={salaryFrom} placeholder="e.g. Acme Corp, Globex" className="mt-1 w-full rounded-xl border border-line bg-soft px-3 py-2 text-base font-normal outline-none focus:border-ink focus:bg-card"
+                    onChange={(e) => { setSalaryFrom(e.target.value); try { localStorage.setItem(STORAGE.salaryFrom, e.target.value); } catch {} }} />
+                </label>
                 <label className="flex cursor-pointer flex-col items-center gap-2 rounded-[24px] border-2 border-dashed border-line p-8 text-center hover:bg-soft">
                   <FileUp size={28} className="text-ink3" />
                   <span className="text-sm font-semibold">{file ? file.name : "Choose PDF, CSV or Excel"}</span>
@@ -128,6 +137,37 @@ export function ImportSheet({ open, onClose, existing, onImport, cards, onAddCar
                 )}
                 {busy && <p className="flex items-center gap-2 text-sm text-ink2"><Loader2 size={16} className="animate-spin" /> Reading…</p>}
                 {err && <p className="text-sm font-medium text-pop-pink">{err}</p>}
+                {batches.length > 0 && (
+                  <div>
+                    <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-ink3">Past imports</p>
+                    <ul className="space-y-1.5">
+                      {batches.map((b) => (
+                        <li key={b.id} className="rounded-2xl bg-soft px-3 py-2 text-sm">
+                          <div className="flex items-center gap-2">
+                            <span className="min-w-0 flex-1">
+                              <span className="block truncate font-semibold">{b.label}</span>
+                              <span className="text-[11px] text-ink3">{b.count} entries · {fmtDate(b.from)} – {fmtDate(b.to)}</span>
+                            </span>
+                            {confirmDel !== b.id && (
+                              <button type="button" disabled={busy} onClick={() => setConfirmDel(b.id)} aria-label={`Delete import ${b.label}`}
+                                className="flex items-center gap-1 rounded-full bg-card px-3 py-1.5 text-xs font-semibold text-pop-pink"><Trash2 size={13} /> Delete</button>
+                            )}
+                          </div>
+                          {confirmDel === b.id && (
+                            <div className="mt-2 flex items-center gap-2">
+                              <span className="flex-1 text-xs text-ink2">Delete all {b.count} entries from this import, including any you edited?</span>
+                              <button type="button" onClick={() => setConfirmDel(null)} className="rounded-full bg-card px-3 py-1.5 text-xs font-semibold">Keep</button>
+                              <button type="button" disabled={busy} className="rounded-full bg-pop-pink px-3 py-1.5 text-xs font-semibold text-white"
+                                onClick={async () => { setBusy(true); try { await onDeleteImport(b.id); setConfirmDel(null); } catch (e) { setErr((e as Error).message); } finally { setBusy(false); } }}>
+                                Delete {b.count}
+                              </button>
+                            </div>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
               </div>
             ) : (
               <>

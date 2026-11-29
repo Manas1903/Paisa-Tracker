@@ -3,7 +3,7 @@
  * oldest-first partial settles, split update text. No React, no network (data access: social.ts).
  * Words: GLOSSARY.md (Split, Participant, Payer, Share, Settle, Split update).
  */
-import type { SplitShare, Txn } from "./data";
+import { displayCategory, type SplitShare, type Txn } from "./data";
 import type { SharedSplit, Social, SplitUpdate } from "./social";
 
 const paise = (n: number) => Math.round(n * 100);
@@ -105,6 +105,7 @@ export function friendBalances(social: Social): FriendBalance[] {
   const get = (id: string) => by.get(id) ?? by.set(id, { id, name: nameOf(social, id), owesMe: 0, iOwe: 0, net: 0, open: [] }).get(id)!;
   for (const s of social.splits) {
     if (!s.shares.some((x) => x.userId === social.me)) continue;
+    for (const x of s.shares) if (x.userId !== social.me && (s.payer === social.me || x.userId === s.payer)) get(x.userId);
     if (s.payer === social.me) {
       for (const x of s.shares) {
         const o = x.userId === social.me ? 0 : openOf(s, x.userId);
@@ -117,6 +118,52 @@ export function friendBalances(social: Social): FriendBalance[] {
   }
   return [...by.values()].map((b) => ({ ...b, net: r2(b.owesMe - b.iOwe), open: [...new Set(b.open)].sort((a, c) => a.date.getTime() - c.date.getTime()) }))
     .sort((a, b) => Math.abs(b.net) - Math.abs(a.net));
+}
+
+/** Every split that moves money between me and one friend (one of us paid, the other has a share), oldest first.
+ *  `amount` is the friend's share (+, they owe me) or mine (−, I owe them); `open` is what is still unsettled.
+ *  The friend's total is the sum of `open`, so many bills both ways net into one number. */
+export type TrailLine = { split: SharedSplit; paidByMe: boolean; amount: number; open: number };
+export function friendTrail(social: Social, friend: string): TrailLine[] {
+  return social.splits
+    .filter((s) => (s.payer === social.me && s.shares.some((x) => x.userId === friend)) || (s.payer === friend && s.shares.some((x) => x.userId === social.me)))
+    .sort((a, b) => a.date.getTime() - b.date.getTime())
+    .map((s) => {
+      const paidByMe = s.payer === social.me, debtor = paidByMe ? friend : social.me;
+      const amount = s.shares.find((x) => x.userId === debtor)?.amount ?? 0;
+      const sign = paidByMe ? 1 : -1;
+      return { split: s, paidByMe, amount: sign * amount, open: sign * openOf(s, debtor) };
+    });
+}
+
+/** Everything spent with one friend in a year, or all time when `year` is null (any split we were both in, whoever paid), for the friend page.
+ *  Spend is the full bill ("we spent ₹X on food"); shares say who carried what; `moved` is how much the
+ *  balance between us changed through that month's bills (+ toward "they owe me"). */
+export type FriendMonth = { month: number; together: number; mine: number; theirs: number; moved: number };
+export function friendSummary(social: Social, friend: string, year: number | null) {
+  const both = social.splits.filter((s) => s.shares.some((x) => x.userId === social.me) && s.shares.some((x) => x.userId === friend));
+  const inYear = year === null ? both : both.filter((s) => s.date.getFullYear() === year);
+  const share = (s: SharedSplit, u: string) => s.shares.find((x) => x.userId === u)?.amount ?? 0;
+  const months: FriendMonth[] = Array.from({ length: 12 }, (_, month) => ({ month, together: 0, mine: 0, theirs: 0, moved: 0 }));
+  const cats = new Map<string, number>(), places = new Map<string, { amount: number; count: number }>();
+  let iPaid = 0, theyPaid = 0;
+  for (const s of inYear) {
+    const m = months[s.date.getMonth()];
+    m.together = r2(m.together + s.total); m.mine = r2(m.mine + share(s, social.me)); m.theirs = r2(m.theirs + share(s, friend));
+    if (s.payer === social.me) { iPaid++; m.moved = r2(m.moved + share(s, friend)); }
+    else if (s.payer === friend) { theyPaid++; m.moved = r2(m.moved - share(s, social.me)); }
+    const cat = displayCategory(s.category);
+    cats.set(cat, r2((cats.get(cat) ?? 0) + s.total));
+    const p = places.get(s.merchant) ?? { amount: 0, count: 0 };
+    places.set(s.merchant, { amount: r2(p.amount + s.total), count: p.count + 1 });
+  }
+  const together = months.reduce((a, m) => r2(a + m.together), 0);
+  return {
+    together, mine: months.reduce((a, m) => r2(a + m.mine), 0), theirs: months.reduce((a, m) => r2(a + m.theirs), 0),
+    iPaid, theyPaid, months, bills: inYear.length, allTime: both.length,
+    categories: [...cats].map(([name, amount]) => ({ name, amount, pct: together ? Math.round((amount / together) * 100) : 0 })).sort((a, b) => b.amount - a.amount),
+    places: [...places].map(([name, v]) => ({ name, ...v })).sort((a, b) => b.amount - a.amount).slice(0, 5),
+  };
 }
 
 /** Shares between me and this friend that are still open, oldest first. dir "in": theirs on splits I paid; "out": mine on splits they paid. */

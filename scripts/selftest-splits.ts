@@ -7,7 +7,7 @@ import type { Book, Txn } from "../src/lib/data";
 import { bankFlow, netWorth } from "../src/lib/insights";
 import type { SharedSplit, Social, SplitUpdate } from "../src/lib/social";
 import { total } from "../src/lib/periods";
-import {
+import { friendSummary, friendTrail,
   applySave, applySettle, describeUpdate, equalShares, friendBalances, partialSettleItems, planShares, remaining, settleAllItems, sharedSplitTxns,
 } from "../src/lib/splits";
 
@@ -102,7 +102,7 @@ const after = applySettle(many, ps.items);
 ok("after partial settle: net 700", friendBalances(after)[0].net === 700, friendBalances(after)[0]);
 const all = settleAllItems(many, "riya");
 const cleared = applySettle(many, all);
-ok("settle all clears both directions", friendBalances(cleared).length === 0 && all.length === 4, all);
+ok("settle all clears both directions (friend stays, even)", friendBalances(cleared).every((b) => b.net === 0 && !b.open.length) && all.length === 4, all);
 const bankBefore = view(sharedSplitTxns(many)).bank, bankAfter = view(sharedSplitTxns(cleared)).bank;
 ok("settle all moves the bank by the net (1,600)", bankAfter - bankBefore === 1600, { bankBefore, bankAfter });
 const owing = social([s("a", 1, "riya", 700), s("b", 2, "riya", 500)]);
@@ -127,6 +127,30 @@ ok("update: delete", describeUpdate(up("deleted", snap(2000, 0), null), so).text
 const st = describeUpdate(up("settled", snap(2000, 0), snap(2000, 1000), "aman"), so);
 ok("update: settle line with undo to the old value", st.text === "Aman marked Riya's ₹1,000 as settled on Toit" && st.undo?.[0].settled === 0 && st.undo?.[0].userId === "riya", st);
 ok("update: own share settle reads simply", describeUpdate(up("settled", snap(2000, 0), snap(2000, 1000)), so).text === "Riya marked ₹1,000 as settled on Toit");
+
+
+// --- many bills both ways net into ONE number per friend (the owner's example)
+{
+  const d = (n: number) => new Date(2026, 10, n);
+  const sh = (u: string, a: number, settled = 0) => ({ userId: u, amount: a, settled });
+  const bills: SharedSplit[] = [
+    { id: "n1", payer: "manas", total: 6000, date: d(2), merchant: "Dinner", category: "Food", shares: [sh("manas", 3000), sh("riya", 3000)] },
+    { id: "n2", payer: "manas", total: 4000, date: d(5), merchant: "Movie", category: "Entertainment", shares: [sh("manas", 2000), sh("riya", 2000)] },
+    { id: "n3", payer: "riya", total: 5000, date: d(8), merchant: "Cab", category: "Transport", shares: [sh("manas", 2500), sh("riya", 2500)] },
+  ];
+  const as = (me: string): Social => ({ me, myName: me, friends: [], names: { manas: "Manas", riya: "Riya" }, splits: bills, stats: {}, buddies: [], challenges: [], updatesSeenAt: d(1) });
+  const [mine] = friendBalances(as("manas")), [hers] = friendBalances(as("riya"));
+  ok("net: I paid 10k, Riya paid 5k, all 50-50 → Riya owes me 2,500", mine.id === "riya" && mine.net === 2500, mine);
+  ok("net: Riya's side of the same splits → she owes Manas 2,500", hers.id === "manas" && hers.net === -2500, hers);
+  const trail = friendTrail(as("manas"), "riya");
+  const sum = friendSummary(as("manas"), "riya", 2026);
+  ok("friend page: together 15,000, my share 7,500, hers 7,500, I paid 2, she paid 1", sum.together === 15000 && sum.mine === 7500 && sum.theirs === 7500 && sum.iPaid === 2 && sum.theyPaid === 1, sum);
+  const allTime = friendSummary(as("manas"), "riya", null);
+  ok("friend page: all-time totals include every year", allTime.together === 15000 && allTime.bills === 3 && friendSummary(as("manas"), "riya", 2025).bills === 0, allTime);
+  ok("friend page: November moved +2,500, other months empty", sum.months[10].moved === 2500 && sum.months[10].together === 15000 && sum.months[9].together === 0, sum.months[10]);
+  ok("friend page: categories by full bill, biggest first (Food 40%)", sum.categories[0].name === "Food" && sum.categories[0].pct === 40 && sum.categories.length === 3, sum.categories);
+  ok("trail: 3 bills oldest first, +3000 +2000 −2500, sums to the total", trail.map((t) => t.open).join(",") === "3000,2000,-2500" && trail.reduce((a, t) => a + t.open, 0) === mine.net, trail.map((t) => t.open));
+}
 
 console.log(failed ? `\n${failed} FAILED` : "\nall passed");
 process.exit(failed ? 1 : 0);

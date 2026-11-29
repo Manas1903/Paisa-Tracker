@@ -13,6 +13,7 @@ type TxnRow = {
   institution: string | null; product: string | null; compounding_frequency: Txn["compoundingFrequency"] | null; payout_frequency: Txn["payoutFrequency"] | null;
   maturity_amount: number | string | null; maturity_date: string | null; maturity_instruction: Txn["maturityInstruction"] | null;
   stock_symbol: string | null; stock_quantity: number | string | null; stock_unit_price: number | string | null;
+  import_id: string | null; import_label: string | null;
 };
 type RecRow = {
   id: string; name: string; kind: RecurringKind; type: TxnType; category: string; amount: number;
@@ -24,14 +25,14 @@ type RecRow = {
 
 const localDate = (s: string) => { const [y, m, d] = s.split("-").map(Number); return new Date(y, m - 1, d); };
 
-const TXN_COLS = "id,date,amount,type,category,merchant,mode,is_refund,recurring_id,account,split,annual_rate,tenure_months,institution,product,compounding_frequency,payout_frequency,maturity_amount,maturity_date,maturity_instruction,stock_symbol,stock_quantity,stock_unit_price";
-const toTxn = ({ is_refund, recurring_id, account, split, annual_rate, tenure_months, institution, product, compounding_frequency, payout_frequency, maturity_amount, maturity_date, maturity_instruction, stock_symbol, stock_quantity, stock_unit_price, ...r }: TxnRow): Txn => ({
+const TXN_COLS = "id,date,amount,type,category,merchant,mode,is_refund,recurring_id,account,split,annual_rate,tenure_months,institution,product,compounding_frequency,payout_frequency,maturity_amount,maturity_date,maturity_instruction,stock_symbol,stock_quantity,stock_unit_price,import_id,import_label";
+const toTxn = ({ is_refund, recurring_id, account, split, annual_rate, tenure_months, institution, product, compounding_frequency, payout_frequency, maturity_amount, maturity_date, maturity_instruction, stock_symbol, stock_quantity, stock_unit_price, import_id, import_label, ...r }: TxnRow): Txn => ({
   ...r, amount: Number(r.amount), date: new Date(r.date), isRefund: !!is_refund || undefined, recurringId: recurring_id ?? undefined, account: account ?? undefined,
   annualRate: annual_rate == null ? undefined : Number(annual_rate), tenureMonths: tenure_months ?? undefined,
   institution: institution ?? undefined, product: product ?? undefined, compoundingFrequency: compounding_frequency ?? undefined, payoutFrequency: payout_frequency ?? undefined,
   maturityAmount: maturity_amount == null ? undefined : Number(maturity_amount), maturityDate: maturity_date ? localDate(maturity_date) : undefined, maturityInstruction: maturity_instruction ?? undefined,
   stockSymbol: stock_symbol ?? undefined, stockQuantity: stock_quantity == null ? undefined : Number(stock_quantity), stockUnitPrice: stock_unit_price == null ? undefined : Number(stock_unit_price),
-  split: split?.length ? split : undefined,
+  split: split?.length ? split : undefined, importId: import_id ?? undefined, importLabel: import_label ?? undefined,
 });
 const fromTxn = (t: Txn) => ({
   id: t.id || undefined, date: t.date.toISOString(), amount: t.amount, type: t.type, category: t.category, merchant: t.merchant, mode: t.mode, is_refund: t.isRefund ?? false,
@@ -40,6 +41,7 @@ const fromTxn = (t: Txn) => ({
   compounding_frequency: t.compoundingFrequency ?? null, payout_frequency: t.payoutFrequency ?? null, maturity_amount: t.maturityAmount ?? null,
   maturity_date: t.maturityDate ? ymd(t.maturityDate) : null, maturity_instruction: t.maturityInstruction ?? null,
   stock_symbol: t.stockSymbol ?? null, stock_quantity: t.stockQuantity ?? null, stock_unit_price: t.stockUnitPrice ?? null,
+  import_id: t.importId ?? null, import_label: t.importLabel?.slice(0, 120) ?? null,
 });
 const toRec = (r: RecRow): Recurring => ({
   id: r.id, name: r.name, kind: r.kind, type: r.type, category: r.category, amount: Number(r.amount), day: r.day,
@@ -119,6 +121,11 @@ const goalRow = (g: Goal) => ({ ...g, target: Number(g.target), saved: Number(g.
 
 export async function updateTxn(t: Txn): Promise<Txn> {
   return toTxn(check(await supabase.from("transactions").update(fromTxn(t)).eq("id", t.id).select(TXN_COLS).single()) as TxnRow);
+}
+
+/** Remove every row one statement import saved (RLS limits it to the signed-in user's rows). */
+export async function deleteImport(importId: string) {
+  check(await supabase.from("transactions").delete().eq("import_id", importId));
 }
 
 export async function deleteRow(table: "transactions" | "recurring" | "goals", id: string) {

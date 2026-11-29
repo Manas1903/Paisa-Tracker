@@ -8,9 +8,10 @@ import type { Challenge, ChallengeKind, SharedStats, Social } from "./social";
 import { fairScoreOf, monthKey } from "./fairscore";
 import { trackingSince } from "./insights";
 import { ymd } from "./dates";
+import { friendSummary } from "./splits";
 
 /** A this-or-that question; "share" = % of someone's spending (shown without a +/- sign). */
-export type GameQuestion = Omit<Question, "unit"> & { unit?: Question["unit"] | "share" };
+export type GameQuestion = Omit<Question, "unit"> & { unit?: Question["unit"] | "share" | "score" | "days" };
 
 export const CHALLENGE_XP = { win: 300, tie: 150 } as const;
 /** Nudge only for moves of at least this many points. */
@@ -50,20 +51,45 @@ export function leaderboard(social: Social, mine: SharedStats, now: Date) {
 }
 
 /** Quiz questions from friends' categoryPct (only friends sharing with me). `mine` = my categoryPct this month. */
-export function friendQuestions(social: Social, mine: Record<string, number>, now: Date, n = 2): GameQuestion[] {
-  const out: GameQuestion[] = [];
-  for (const f of shuffle(sharingFriends(social, now))) {
+export function friendQuestions(social: Social, mine: Record<string, number>, now: Date, n = 2, me: SharedStats = {}): GameQuestion[] {
+  // Every kind of friend question we can ask; one of each at most, then a random n of them.
+  const kinds: GameQuestion[] = [];
+  const friends = shuffle(sharingFriends(social, now));
+  const you = { name: "You", emoji: "🙋" };
+  const vs = (f: { name: string }, ask: string, unit: GameQuestion["unit"], mineV: number | undefined, theirs: number | undefined) =>
+    mineV != null && theirs != null && mineV !== theirs ? { range: "This month", ask: ask.replace("{f}", f.name), unit, a: { ...you, value: mineV }, b: { name: f.name, emoji: "🧑", value: theirs } } : null;
+  const f = friends[0], g = friends[1];
+  if (f) {
     const theirs = f.stats.categoryPct ?? {};
-    // You vs friend on one category.
-    const cats = shuffle(Object.keys(theirs).filter((c) => (theirs[c] ?? 0) !== (mine[c] ?? 0)));
-    if (cats[0]) out.push({ range: "This month", ask: `who spent a bigger share on ${cats[0]}, you or ${f.name}?`, unit: "share",
-      a: { name: "You", emoji: "🙋", value: mine[cats[0]] ?? 0 }, b: { name: f.name, emoji: "🧑", value: theirs[cats[0]] } });
-    // Two of the friend's own categories.
+    const cat = shuffle(Object.keys(theirs).filter((c) => (theirs[c] ?? 0) !== (mine[c] ?? 0)))[0];
+    if (cat) kinds.push({ range: "This month", ask: `who spent a bigger share on ${cat}, you or ${f.name}?`, unit: "share",
+      a: { ...you, value: mine[cat] ?? 0 }, b: { name: f.name, emoji: "🧑", value: theirs[cat] } });
     const [c1, c2] = shuffle(Object.keys(theirs).filter((c) => c !== "Other"));
-    if (c1 && c2 && theirs[c1] !== theirs[c2]) out.push({ range: "This month", ask: `which got a bigger share of ${f.name}'s spending?`, unit: "share",
+    if (c1 && c2 && theirs[c1] !== theirs[c2]) kinds.push({ range: "This month", ask: `which got a bigger share of ${f.name}'s spending?`, unit: "share",
       a: { name: c1, emoji: emoji(c1), value: theirs[c1] }, b: { name: c2, emoji: emoji(c2), value: theirs[c2] } });
+    for (const q of [
+      vs(f, "who saved a bigger share of their income, you or {f}?", "share", me.savingsRate, f.stats.savingsRate),
+      vs(f, "who invested a bigger share of their income, you or {f}?", "share", me.investRate, f.stats.investRate),
+      vs(f, "who has the higher fair score, you or {f}?", "score", me.fairScore, f.stats.fairScore),
+      vs(f, "who is on the longer low-spend streak, you or {f}?", "days", me.streak, f.stats.streak),
+    ]) if (q) kinds.push(q);
+    if (f.stats.savingsRate != null && f.stats.prevSavingsRate != null && f.stats.savingsRate !== f.stats.prevSavingsRate)
+      kinds.push({ range: f.name, ask: `when did ${f.name} save a bigger share?`, unit: "share",
+        a: { name: "This month", emoji: "📅", value: f.stats.savingsRate }, b: { name: "Last month", emoji: "🗓️", value: f.stats.prevSavingsRate } });
   }
-  return shuffle(out).slice(0, n);
+  if (f && g && f.stats.savingsRate != null && g.stats.savingsRate != null && f.stats.savingsRate !== g.stats.savingsRate)
+    kinds.push({ range: "This month", ask: "which friend saved a bigger share?", unit: "share",
+      a: { name: f.name, emoji: "🧑", value: f.stats.savingsRate }, b: { name: g.name, emoji: "🧑", value: g.stats.savingsRate } });
+  // Bills you split together (both of you see these anyway).
+  for (const fr of shuffle(social.friends).slice(0, 2)) {
+    const sum = friendSummary(social, fr.id, now.getFullYear());
+    const [k1, k2] = sum.categories;
+    if (k1 && k2 && k1.amount !== k2.amount) kinds.push({ range: `With ${fr.name}`, ask: "what do you two spend more on together?",
+      a: { name: k1.name, emoji: emoji(k1.name), value: k1.amount }, b: { name: k2.name, emoji: emoji(k2.name), value: k2.amount } });
+    if (sum.iPaid + sum.theyPaid >= 2 && sum.iPaid !== sum.theyPaid) kinds.push({ range: `With ${fr.name}`, ask: "who picks up the bill more often?", unit: "count",
+      a: { ...you, value: sum.iPaid }, b: { name: fr.name, emoji: "🧑", value: sum.theyPaid } });
+  }
+  return shuffle(kinds).slice(0, n);
 }
 
 // ---------- challenges ----------

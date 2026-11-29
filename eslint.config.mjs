@@ -13,6 +13,7 @@ const eslintConfig = defineConfig([
     "build/**",
     "next-env.d.ts",
     "public/pdf.worker.min.mjs", // vendored pdf.js worker
+    "brag-output*/**", // launch-video work files (/brag), not app code
   ]),
 ]);
 

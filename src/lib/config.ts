@@ -45,4 +45,5 @@ export const STORAGE = {
   navPrefix: "nav:",
   pendingInvite: "pendingInvite",
   nudgesSeen: "nudgesSeen",
+  salaryFrom: "salaryFrom", // payer names whose credits are salary (Import sheet), this device only
 } as const;

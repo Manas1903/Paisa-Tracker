@@ -5,7 +5,7 @@
  */
 import { readFileSync } from "node:fs";
 import * as XLSX from "xlsx";
-import { demoBook, forMonthMaths, lastEmi, nextDue, maturityOf, nextCardDue, monthlyDayRule, expenseAmount, type Book, type Recurring, type Txn } from "../src/lib/data";
+import { demoBook, importBatches, forMonthMaths, lastEmi, nextDue, maturityOf, nextCardDue, monthlyDayRule, expenseAmount, type Book, type Recurring, type Txn } from "../src/lib/data";
 import { budgetStatus } from "../src/lib/insights";
 import { bestCard, billingCycle, rewardRate, rewardsEarned, CARD_CATALOG } from "../src/lib/cards";
 import { CARD_REGISTRY, CARD_SOURCE_INFO } from "../src/lib/cardRegistry";
@@ -17,7 +17,7 @@ import { holdingCalc, holdingWarning } from "@/components/sheets/Forms";
 import { fixedIncomeHoldings } from "../src/lib/mf";
 import { stockPositions } from "../src/lib/stocks";
 import { total } from "../src/lib/periods";
-import { checkStatement, cleanMerchant, guessCard, parseDate, parseTable, toDrafts } from "../src/lib/statements/parse";
+import { checkStatement, cleanMerchant, guessCard, parseDate, parsePdf, parseTable, toDrafts, type PdfLine } from "../src/lib/statements/parse";
 
 let failed = 0;
 const ok = (name: string, cond: boolean, got?: unknown) => {
@@ -62,6 +62,21 @@ const nw = netWorth(demoBook(new Date(2026, 11, 1, 10)), new Date(2026, 11, 1, 1
 ok("net worth labels unique on the 1st", new Set(nw.map((p) => p.label)).size === nw.length);
 const qs = makeQuestions(demoBook(now).txns, now, 5);
 ok("quiz: 5 questions, no Pizza-vs-Food trick", qs.length === 5 && !qs.some((q) => [q.a.name, q.b.name].includes("Pizza") && [q.a.name, q.b.name].includes("Food")));
+{ // quiz variety: over 20 games on demo data, many kinds of question, never the same kind twice in one game
+  const asks = new Set<string>(); let dupInGame = false;
+  for (let g = 0; g < 20; g++) {
+    const game = makeQuestions(demoBook(now).txns, now, 5);
+    const kinds = game.map((q) => q.ask ?? "versus");
+    if (new Set(kinds.filter((k) => k !== "versus")).size !== kinds.filter((k) => k !== "versus").length) dupInGame = true;
+    kinds.forEach((k) => asks.add(k));
+  }
+  ok("quiz: at least 6 kinds of question across games, no repeat kind within a game", asks.size >= 6 && !dupInGame, [...asks]);
+}
+{ // statement imports group by import id, newest first, for "delete this import"
+  const imp = (d: number, id: string) => ({ ...T(new Date(2026, 10, d), 100, "expense"), importId: id, importLabel: id + ".pdf" });
+  const b = importBatches([imp(3, "a"), imp(9, "a"), imp(20, "b"), T(new Date(2026, 10, 5), 50, "expense")]);
+  ok("imports: two batches, newest first, counts and span right, hand-typed rows ignored", b.length === 2 && b[0].id === "b" && b[1].count === 2 && b[1].from.getDate() === 3 && b[1].to.getDate() === 9, b);
+}
 
 // --- existing MF holdings: total vs per-unit mix-up is caught
 const h = holdingCalc(100, 80, "total");
@@ -249,6 +264,26 @@ const demo = demoBook(now);
 const assumed = netWorth(demo, now).at(-1)!, real = netWorth(demo, now, undefined, { value: 1, invested: 402000 }).at(-1)!;
 // The synthetic stock lots remain in net worth; the linked mutual funds use the supplied live value.
 ok("net worth uses live fund value when given", real.invest > 10 && real.invest < assumed.invest - 1000 && assumed.invest > 100000, { real: real.invest, assumed: assumed.invest });
+
+// --- bank PDF with right-aligned amount columns (fake data, same geometry as a real HDFC statement)
+{
+  const cell = (x: number, s: string, end?: number) => ({ x, s, end: end ?? x + s.length * 4.5 });
+  // header columns start at 405 (Withdrawal) and 491 (Deposit); amounts end at each column's right edge
+  const header: PdfLine = { y: 0, items: [cell(40, "Date"), cell(144, "Narration"), cell(405, "Withdrawal Amt.", 470), cell(491, "Deposit Amt.", 545), cell(564, "Closing Balance", 630)] };
+  const row = (y: number, date: string, desc: string, amt: string, debit: boolean, bal: string): PdfLine =>
+    ({ y, items: [cell(40, date), cell(144, desc), debit ? cell(470 - amt.length * 4.5, amt, 470) : cell(545 - amt.length * 4.5, amt, 545), cell(630 - bal.length * 4.5, bal, 630)] });
+  const pdf = parsePdf([header,
+    row(-10, "01/04/26", "UPI-CHAI POINT-ABC", "450.00", true, "9,550.00"),
+    row(-20, "02/04/26", "NEFT CR-ACME CORP SALARY APR", "50,000.00", false, "59,550.00"),
+    row(-30, "03/04/26", "NEFT CR-SALMAN K-LOAN BACK", "2,000.00", false, "61,550.00"),
+    row(-40, "04/04/26", "ACH D-BIG RENT CO", "12,345.00", true, "49,205.00"),
+  ], false);
+  ok("PDF: right-aligned amounts land in the right column (2 debits, 2 credits)", pdf.lines.filter((l) => l.credit).length === 2 && !pdf.lines[0].credit && pdf.lines[1].credit && !pdf.lines[3].credit, pdf.lines.map((l) => l.credit));
+  const keyword = toDrafts(pdf.lines, false, [], {}, {});
+  const listed = toDrafts(pdf.lines, false, [], {}, { salaryFrom: ["acme corp"] });
+  ok("salary: with 'Salary comes from', only that payer is salary (not 'SALMAN')", listed.filter((d) => d.category === "Salary").length === 1 && listed[1].category === "Salary" && listed[2].category !== "Salary", listed.map((d) => d.category));
+  ok("salary: without it, keyword guess still works", keyword[1].category === "Salary", keyword.map((d) => d.category));
+}
 
 console.log(failed ? `\n${failed} FAILED` : "\nall passed");
 process.exit(failed ? 1 : 0);

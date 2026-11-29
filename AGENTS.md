@@ -113,6 +113,8 @@ Words: `GLOSSARY.md`. Why shared splits have their own tables: `docs/adr/0001-sh
 - Data access: `src/lib/social.ts` (+ `demoSocial()` for /preview). Logic: `src/lib/splits.ts` (my share of shared splits becomes synthetic `split:` txns merged into totals, never saved), `src/lib/fairscore.ts` (fair score, `buildSharedStats`: percentages only, guarded), `src/lib/friendGames.ts`.
 - UI: `app/invite/[code]` landing, sheets People / Invite / SplitSheet / Updates / Challenge / GoalBuddy, cards Friends / Leaderboard. Wired in Dashboard.tsx.
 - Pass `book.txns` (not the merged list) wherever something is saved, edited or de-duplicated.
+- Friend page (`sheets/FriendSheet.tsx`, `friendSummary`/`friendTrail` in splits.ts): only splits both people are in; never the friend's own spending.
+- Statement imports tag rows with `import_id`/`import_label` (migration 20261129000000); `importBatches()` + `deleteImport()` power "Past imports".
 
 ## Data model
 

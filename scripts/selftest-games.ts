@@ -103,10 +103,12 @@ ok("next weekend starts on a Saturday after today", (() => { const d = challenge
 ok("low-spend week = 7 days from tomorrow", JSON.stringify(challengeDates("low_spend_week", now)) === JSON.stringify({ startsOn: "2026-11-25", endsOn: "2026-12-01" }));
 
 // --- quiz only from friends sharing with me
-const qs = Array.from({ length: 20 }, () => friendQuestions(social, mine.categoryPct!, now, 2)).flat();
+const qs = Array.from({ length: 40 }, () => friendQuestions(social, mine.categoryPct!, now, 2, mine)).flat();
+const statQs = qs.filter((q) => !q.range.startsWith("With ")); // stat questions; "With X" ones come from bills you split together
 ok("quiz: questions exist", qs.length > 0);
-ok("quiz: only Riya (sharing), never Aman/Kabir", qs.every((q) => !/Aman|Kabir/.test(q.ask ?? "") && ![q.a.name, q.b.name].includes("Aman")), qs.map((q) => q.ask));
-ok("quiz: values are shares, unit 'share'", qs.every((q) => q.unit === "share" && q.a.value <= 100 && q.b.value <= 100));
+ok("quiz: stats only from Riya (sharing), never Aman/Kabir", statQs.every((q) => !/Aman|Kabir/.test(q.ask ?? "") && ![q.a.name, q.b.name].includes("Aman")), statQs.map((q) => q.ask));
+ok("quiz: stat questions are percentages or scores, never rupees", statQs.every((q) => ["share", "score", "days"].includes(q.unit ?? "") && q.a.value <= 100 && q.b.value <= 100), statQs.map((q) => q.unit));
+ok("quiz: at least 4 kinds of friend question", new Set(qs.map((q) => q.ask)).size >= 4, [...new Set(qs.map((q) => q.ask))]);
 ok("quiz: none when nobody shares", friendQuestions({ ...social, friends: social.friends.map((f) => ({ ...f, theyShare: false })) }, {}, now).length === 0);
 
 // --- leaderboard

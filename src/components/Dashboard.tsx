@@ -8,7 +8,7 @@ import {
 import confetti from "canvas-confetti";
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { CATEGORIES, colorOf, displayCategory, emisPaid, expenseAmount, forMonthMaths, lastEmi, nextDue, type Book, type Goal, type Layout, type Recurring, type Txn } from "@/lib/data";
-import { addGoal, addRecurring, addTxn, addTxns, deleteRow, saveLayout, saveSettings, setOpeningBalance, supabase, updateGoal, updateRecurring, updateTxn } from "@/lib/store";
+import { addGoal, addRecurring, addTxn, addTxns, deleteImport, deleteRow, saveLayout, saveSettings, setOpeningBalance, supabase, updateGoal, updateRecurring, updateTxn } from "@/lib/store";
 import { BalanceForm, GoalForm, RecurringForm } from "@/components/sheets/Forms";
 import { fmt, fmtDate, fmtShort } from "@/lib/format";
 import { PERIODS, PERIOD_WORD, bucketLabels, cumulative, groupBy, inRange, pctChange, ranges, total, type Period } from "@/lib/periods";
@@ -44,6 +44,7 @@ import { challengeXp, friendsWrapped, nudges } from "@/lib/friendGames";
 import { PeopleSheet } from "@/components/sheets/People";
 import { InviteSheet, nameError } from "@/components/sheets/Invite";
 import { SplitSheet } from "@/components/sheets/SplitSheet";
+import { FriendSheet } from "@/components/sheets/FriendSheet";
 import { UpdatesSheet } from "@/components/sheets/Updates";
 import { Leaderboard } from "@/components/cards/Leaderboard";
 import { Modal } from "@/components/sheets/Forms";
@@ -202,6 +203,7 @@ export default function Dashboard({ book, setBook, email, onReset }: {
   const freshNudges = nudgeLines.filter((n) => !updatesClosed.split(",").includes(n.id));
   const [people, setPeople] = useState<"friends" | "invite" | null>(null);
   const [openSplit, setOpenSplit] = useState<string | null>(null);
+  const [friendPage, setFriendPage] = useState<string | null>(null);
   const [myName, setMyNameDraft] = useState("");
 
   const [celebrate, setCelebrate] = useState(false);
@@ -427,9 +429,18 @@ export default function Dashboard({ book, setBook, email, onReset }: {
     try { await setOpeningBalance(n); setBook((b) => ({ ...b, openingBalance: n, started: true })); flash("Bank balance updated"); }
     catch (e) { fail(e); throw e; }
   }
-  async function importTxns(ts: Txn[]) {
-    try { const rows = await addTxns(ts); setBook((b) => ({ ...b, txns: [...b.txns, ...rows] })); flash(`Imported ${rows.length} transactions`); return true; }
+  async function importTxns(ts: Txn[], label: string) {
+    const importId = crypto.randomUUID(); // one id for the whole import, so it can be removed as a whole later
+    const tagged = ts.map((t) => ({ ...t, importId, importLabel: label }));
+    if (demo) { setBook((b) => ({ ...b, txns: [...b.txns, ...tagged] })); flash(`Imported ${tagged.length} transactions to this preview`); return true; }
+    try { const rows = await addTxns(tagged); setBook((b) => ({ ...b, txns: [...b.txns, ...rows] })); flash(`Imported ${rows.length} transactions`); return true; }
     catch (e) { return fail(e); }
+  }
+  async function removeImport(importId: string) {
+    const n = book.txns.filter((t) => t.importId === importId).length;
+    if (!demo) await deleteImport(importId);
+    setBook((b) => ({ ...b, txns: b.txns.filter((t) => t.importId !== importId) }));
+    flash(`Deleted ${n} imported entries`);
   }
   async function persistLayout(l: Layout) {
     setBook((b) => ({ ...b, layout: l }));
@@ -507,7 +518,7 @@ export default function Dashboard({ book, setBook, email, onReset }: {
             <FireCard f={mot.f} i={3} />
     ) },
     { key: "game", title: "Higher or lower game", node: (
-            <Game txns={txns} now={now} holdings={mf.holdings} social={social ?? undefined} i={0} className="lg:col-span-2" />
+            <Game txns={txns} now={now} holdings={mf.holdings} social={social ?? undefined} mine={mine} i={0} className="lg:col-span-2" />
     ) },
     { key: "challenges", title: "Challenges", node: (
             <ChallengesCard list={mot.ch} i={1} />
@@ -626,7 +637,7 @@ export default function Dashboard({ book, setBook, email, onReset }: {
         cardUtil={(() => { const u = cardUtilisation(book); const lim = u.reduce((a, x) => a + x.limit, 0); return lim ? u.reduce((a, x) => a + x.due, 0) / lim : null; })()} />
     ) },
     { key: "friends", title: "Friends", node: (
-      <FriendsCard i={2} txns={book.txns} onSettle={settleFriend} social={social} demo={demo} onSocialChange={setSocial} onOpenSplit={setOpenSplit} />
+      <FriendsCard i={2} txns={book.txns} onSettle={settleFriend} social={social} demo={demo} onSocialChange={setSocial} onOpenFriend={setFriendPage} />
     ) },
     { key: "leaderboard", title: "Friends leaderboard", node: social && (
       <Leaderboard social={social} onSocial={(f) => setSocial((s) => (s ? f(s) : s))} mine={mine} goals={book.goals} now={now} demo={demo} i={1} />
@@ -801,13 +812,15 @@ export default function Dashboard({ book, setBook, email, onReset }: {
         onSave={editRec ? saveRecEdit : (r) => saveRecurring(r)} onDelete={editRec ? () => removeRec(editRec.id!) : undefined} />
       <GoalForm key={editGoal?.id ?? "new-goal"} open={form === "goal"} onClose={closeForms} initial={editGoal ?? undefined}
         onSave={editGoal ? saveGoalEdit : saveGoal} onDelete={editGoal ? () => removeGoal(editGoal.id!) : undefined} />
-      <ImportSheet open={form === "import"} onClose={closeForms} existing={book.txns} onImport={importTxns} cards={cards.map((c) => c.name)} onAddCard={addCard} />
+      <ImportSheet open={form === "import"} onClose={closeForms} existing={book.txns} onImport={importTxns} onDeleteImport={removeImport} cards={cards.map((c) => c.name)} onAddCard={addCard} />
       <BudgetSheet key={`bg-${form === "budgets"}`} open={form === "budgets"} onClose={closeForms} budgets={book.budgets ?? {}} avg={avgSpend} onSave={(budgets) => saveCardsSettings({ budgets })} />
       <WrappedSheet key={`wr-${form === "wrapped"}`} open={form === "wrapped"} onClose={closeForms} txns={rawTxns} year={now.getFullYear()}
         friends={social && form === "wrapped" ? friendsWrapped(calcBook, social, now.getFullYear(), now) : null} />
       {social && <>
-        <PeopleSheet open={people === "friends"} onClose={() => setPeople(null)} social={social} demo={demo} onChange={setSocial} />
+        <PeopleSheet open={people === "friends"} onClose={() => setPeople(null)} social={social} demo={demo} onChange={setSocial} onOpenFriend={(id) => { setPeople(null); setFriendPage(id); }} />
         <InviteSheet open={people === "invite"} onClose={() => setPeople(null)} social={social} demo={demo} onChange={setSocial} />
+        <FriendSheet key={`fr-${friendPage ?? "none"}`} friend={friendPage} social={social} T={T} onClose={() => setFriendPage(null)}
+          onOpenSplit={(id) => { setFriendPage(null); setOpenSplit(id); }} />
         <SplitSheet key={openSplit ?? "none"} split={social.splits.find((x) => x.id === openSplit) ?? null} social={social} demo={demo}
           cards={cards} onAddCard={addCard} onChange={setSocial} onClose={() => setOpenSplit(null)} />
         <UpdatesSheet open={updates.length > 0 || freshNudges.length > 0} updates={updates} extra={freshNudges} social={social} demo={demo} onChange={setSocial}

@@ -342,7 +342,7 @@ const GROUPS: { name: string; emoji: string; match: (t: Txn) => boolean; within?
 export type Question = {
   range: string; a: { name: string; emoji: string; value: number }; b: { name: string; emoji: string; value: number };
   ask?: string; // default: "where did you spend more?"
-  unit?: "inr" | "pct";
+  unit?: "inr" | "pct" | "count";
 };
 
 /** Fund-vs-fund return questions from the live portfolio. */
@@ -358,7 +358,7 @@ export function fundQuestions(holdings: { name: string; gainPct: number }[]): Qu
   return out;
 }
 
-export function makeQuestions(txns: Txn[], now: Date, n = 5): Question[] {
+function versusQuestions(txns: Txn[], now: Date, n: number): Question[] {
   const cardGroups = [...new Set(txns.filter((t) => t.account && t.type === "expense").map((t) => t.account!))]
     .map((name) => ({ name, emoji: "💳", match: (t: Txn) => t.account === name, within: "Card swipes" }));
   const groups = [...GROUPS,
@@ -384,4 +384,77 @@ export function makeQuestions(txns: Txn[], now: Date, n = 5): Question[] {
     out.push({ range: r.label, a: { name: g1.name, emoji: g1.emoji, value: v1 }, b: { name: g2.name, emoji: g2.emoji, value: v2 } });
   }
   return out;
+}
+
+const pick = <T,>(xs: T[]) => xs[Math.floor(Math.random() * xs.length)];
+const monthName = (d: Date) => d.toLocaleString("en-IN", { month: "long" });
+const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+
+/** Other kinds of question, so rounds don't all read "X or Y, where did you spend more?". Each returns null when the data can't support it. */
+function variedQuestions(txns: Txn[], now: Date): Question[] {
+  const spend = txns.filter((t) => t.type === "expense" && t.date <= now);
+  const sumIn = (a: Date, b: Date, f: (t: Txn) => boolean = () => true) => spend.reduce((x, t) => (t.date >= a && t.date < b && f(t) ? x + expenseAmount(t) : x), 0);
+  const yearStart = new Date(now.getFullYear(), 0, 1), ago = (days: number) => new Date(now.getTime() - days * DAY);
+  const m1 = monthStart(now, 1), m2 = monthStart(now, 2), m0 = monthStart(now, 0);
+  const visits = new Map<string, Txn[]>();
+  for (const t of spend) if (t.date >= yearStart && !t.recurringId) visits.set(t.merchant, [...(visits.get(t.merchant) ?? []), t]);
+  const regulars = [...visits].filter(([, ts]) => ts.length >= 2);
+  const kinds: (() => Question | null)[] = [
+    () => { // same category, last month vs the month before
+      const cat = pick(CATEGORIES.map((c) => c.name));
+      const a = sumIn(m1, m0, (t) => t.category === cat), b = sumIn(m2, m1, (t) => t.category === cat);
+      return a && b ? { range: cat, ask: "which month cost you more?", a: { name: monthName(m1), emoji: "📅", value: a }, b: { name: monthName(m2), emoji: "🗓️", value: b } } : null;
+    },
+    () => { // weekend vs weekday, average per day over 30 days
+      let we = 0, wd = 0, nWe = 0, nWd = 0;
+      for (let i = 1; i <= 30; i++) { const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i); const v = sumIn(d, new Date(d.getTime() + DAY)); if (d.getDay() % 6 === 0) { we += v; nWe++; } else { wd += v; nWd++; } }
+      return we && wd ? { range: "Last 30 days", ask: "which costs you more per day, on average?", a: { name: "Weekends", emoji: "🎉", value: we / nWe }, b: { name: "Weekdays", emoji: "💼", value: wd / nWd } } : null;
+    },
+    () => { // one weekday against another, last 3 months
+      const [d1, d2] = [...DAYS.keys()].sort(() => Math.random() - 0.5);
+      const by = (day: number) => sumIn(ago(91), now, (t) => t.date.getDay() === day);
+      const a = by(d1), b = by(d2);
+      return a && b ? { range: "Last 3 months", ask: "which day of the week do you spend more on?", a: { name: DAYS[d1] + "s", emoji: "📆", value: a }, b: { name: DAYS[d2] + "s", emoji: "📆", value: b } } : null;
+    },
+    () => { // visit count
+      if (regulars.length < 2) return null;
+      const [[n1, t1], [n2, t2]] = [...regulars].sort(() => Math.random() - 0.5);
+      return t1.length !== t2.length ? { range: "This year", ask: "where did you go more often?", unit: "count", a: { name: n1, emoji: "📍", value: t1.length }, b: { name: n2, emoji: "📍", value: t2.length } } : null;
+    },
+    () => { // average bill
+      const often = regulars.filter(([, ts]) => ts.length >= 3);
+      if (often.length < 2) return null;
+      const [[n1, t1], [n2, t2]] = [...often].sort(() => Math.random() - 0.5);
+      const avg = (ts: Txn[]) => ts.reduce((x, t) => x + expenseAmount(t), 0) / ts.length;
+      return { range: "This year", ask: "where is your average bill bigger?", a: { name: n1, emoji: "🧾", value: avg(t1) }, b: { name: n2, emoji: "🧾", value: avg(t2) } };
+    },
+    () => { // biggest single purchases
+      const big = spend.filter((t) => t.date >= yearStart && !t.recurringId).sort((a, b) => expenseAmount(b) - expenseAmount(a)).slice(0, 12);
+      const [x, y] = [...big].sort(() => Math.random() - 0.5);
+      if (!x || !y || x.merchant === y.merchant || expenseAmount(x) === expenseAmount(y)) return null;
+      return { range: "This year", ask: "which single spend was bigger?", a: { name: x.merchant, emoji: "💸", value: expenseAmount(x) }, b: { name: y.merchant, emoji: "💸", value: expenseAmount(y) } };
+    },
+    () => { // which month you saved more
+      const inc = (a: Date, b: Date) => txns.reduce((x, t) => (t.type === "income" && t.date >= a && t.date < b ? x + t.amount : x), 0);
+      const i1 = inc(m1, m0), i2 = inc(m2, m1);
+      if (!i1 || !i2) return null;
+      const s1 = i1 - sumIn(m1, m0), s2 = i2 - sumIn(m2, m1);
+      return s1 !== s2 ? { range: "Savings", ask: "which month did you save more?", a: { name: monthName(m1), emoji: "🐷", value: s1 }, b: { name: monthName(m2), emoji: "🐷", value: s2 } } : null;
+    },
+    () => { // how many UPI payments vs card swipes
+      const a = spend.filter((t) => t.date >= m0 && t.mode === "UPI").length, b = spend.filter((t) => t.date >= m0 && isCardSpend(t)).length;
+      return a && b && a !== b ? { range: "This month", ask: "which did you use more times?", unit: "count", a: { name: "UPI payments", emoji: "📲", value: a }, b: { name: "Card swipes", emoji: "💳", value: b } } : null;
+    },
+  ];
+  const out: Question[] = [];
+  for (const k of kinds.sort(() => Math.random() - 0.5)) { const q = k(); if (q && q.a.value !== q.b.value) out.push(q); }
+  return out;
+}
+
+/** n quiz rounds: a mix of question kinds (at most 2 classic "where did you spend more?"), never two of the same kind. */
+export function makeQuestions(txns: Txn[], now: Date, n = 5): Question[] {
+  const varied = variedQuestions(txns, now);
+  const classic = versusQuestions(txns, now, n);
+  const mix = [...varied.slice(0, Math.max(n - 2, n - classic.length)), ...classic].slice(0, n);
+  return mix.sort(() => Math.random() - 0.5);
 }

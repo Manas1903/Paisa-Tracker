@@ -7,7 +7,7 @@ import { useState } from "react";
 import type { Txn } from "@/lib/data";
 import { fmt } from "@/lib/format";
 import { fundQuestions, makeQuestions } from "@/lib/insights";
-import type { Social } from "@/lib/social";
+import type { SharedStats, Social } from "@/lib/social";
 import { categoryPct } from "@/lib/fairscore";
 import { friendQuestions, type GameQuestion } from "@/lib/friendGames";
 import { Card } from "@/components/ui/primitives";
@@ -16,8 +16,8 @@ import { QUIZ_ROUNDS } from "@/lib/config";
 const ROUNDS = QUIZ_ROUNDS;
 
 /** "Where did you spend more?" quiz built from your own transactions; `social` adds questions about friends who share stats. */
-export function Game({ txns, now, holdings = [], social, i, className = "" }: {
-  txns: Txn[]; now: Date; holdings?: { name: string; gainPct: number }[]; social?: Social; i: number; className?: string;
+export function Game({ txns, now, holdings = [], social, mine, i, className = "" }: {
+  txns: Txn[]; now: Date; holdings?: { name: string; gainPct: number }[]; social?: Social; mine?: SharedStats; i: number; className?: string;
 }) {
   const [qs, setQs] = useState<GameQuestion[] | null>(null);
   const [round, setRound] = useState(0);
@@ -27,12 +27,12 @@ export function Game({ txns, now, holdings = [], social, i, className = "" }: {
   const start = () => {
     // Mix in one fund question when the portfolio has 2+ funds; the rest are spending questions.
     const funds = fundQuestions(holdings).sort(() => Math.random() - 0.5).slice(0, 1);
-    const friends = social ? friendQuestions(social, categoryPct(txns, now), now, 2) : [];
+    const friends = social ? friendQuestions(social, categoryPct(txns, now), now, 2, mine) : [];
     const extra = [...funds, ...friends];
     const qs = [...makeQuestions(txns, now, ROUNDS - extra.length), ...extra].sort(() => Math.random() - 0.5);
     setQs(qs); setRound(0); setScore(0); setPicked(null);
   };
-  const show = (q: GameQuestion, v: number) => (q.unit === "pct" ? `${v >= 0 ? "+" : ""}${v.toFixed(1)}%` : q.unit === "share" ? `${Math.round(v)}%` : fmt(v));
+  const show = (q: GameQuestion, v: number) => (q.unit === "pct" ? `${v >= 0 ? "+" : ""}${v.toFixed(1)}%` : q.unit === "share" ? `${Math.round(v)}%` : q.unit === "count" ? `${v}×` : q.unit === "score" ? `${Math.round(v)}/100` : q.unit === "days" ? `${v} day${v === 1 ? "" : "s"}` : fmt(v));
   const q = qs?.[round];
   const done = qs && round >= qs.length;
 
@@ -63,7 +63,7 @@ export function Game({ txns, now, holdings = [], social, i, className = "" }: {
                 <span className="text-lg font-black text-ink3">vs</span>
                 <motion.span animate={{ rotate: [8, -8, 8] }} transition={{ repeat: Infinity, duration: 2 }}>⛽</motion.span>
               </div>
-              <p className="max-w-xs text-sm text-ink2">Pizza or fuel last month? UPI or card this year? Which of your funds is winning? {ROUNDS} quick rounds.</p>
+              <p className="max-w-xs text-sm text-ink2">Weekends or weekdays? Your biggest spend? Which month you saved more? Which fund is winning? {ROUNDS} quick rounds.</p>
               <motion.button whileHover={{ scale: 1.04 }} whileTap={{ scale: 0.96 }} onClick={start} className="rounded-full bg-ink px-6 py-3 text-sm font-semibold text-card">Play</motion.button>
             </motion.div>
           )}
@@ -95,7 +95,7 @@ export function Game({ txns, now, holdings = [], social, i, className = "" }: {
               {picked && (
                 <motion.p initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="mt-3 text-center text-sm font-semibold">
                   {(picked === "a") === q.a.value > q.b.value ? "✅ Correct!" : "❌ Nope!"}{" "}
-                  <span className="font-normal text-ink3">{q.unit === "pct" || q.unit === "share" ? `${Math.abs(q.a.value - q.b.value).toFixed(q.unit === "share" ? 0 : 1)} pts` : fmt(Math.abs(q.a.value - q.b.value))} difference</span>
+                  <span className="font-normal text-ink3">{q.unit === "pct" || q.unit === "share" ? `${Math.abs(q.a.value - q.b.value).toFixed(q.unit === "share" ? 0 : 1)} pts` : q.unit === "count" ? `${Math.abs(q.a.value - q.b.value)} times` : q.unit === "score" ? `${Math.abs(Math.round(q.a.value - q.b.value))} pts` : q.unit === "days" ? `${Math.abs(q.a.value - q.b.value)} days` : fmt(Math.abs(q.a.value - q.b.value))} difference</span>
                 </motion.p>
               )}
             </motion.div>

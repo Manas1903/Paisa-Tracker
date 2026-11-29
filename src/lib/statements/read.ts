@@ -57,5 +57,5 @@ function mergeAdjacent(items: { x: number; s: string; w: number }[]) {
     if (prev && it.x - prev.end < 1) { prev.s += it.s; prev.end = it.x + it.w; }
     else out.push({ x: it.x, s: it.s, end: it.x + it.w });
   }
-  return out.map(({ x, s }) => ({ x, s }));
+  return out; // keeps `end`: bank statements right-align amounts, so columns are matched on right edges
 }

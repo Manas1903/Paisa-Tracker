@@ -8,6 +8,7 @@ export type Txn = {
   amount: number;
   type: TxnType;
   isRefund?: boolean; // a statement credit that reverses an expense; amount stays positive in storage
+  importId?: string; importLabel?: string; // set on rows saved by one statement import (file name), so the import can be removed as a whole
   category: string;
   merchant: string;
   mode: Mode;
@@ -356,4 +357,16 @@ function generateFakeData(now: Date, recurring: Recurring[], days = 760): Txn[] 
     if (r() < 0.02) add(at(18), 5000 + r() * 15000, "income", "Freelance", "Client project", "NetBanking");
   }
   return out;
+}
+
+/** Statement imports still in the book, newest first: one entry per import with its file name, row count and date span. */
+export function importBatches(txns: Txn[]) {
+  const by = new Map<string, { id: string; label: string; count: number; from: Date; to: Date }>();
+  for (const t of txns) {
+    if (!t.importId) continue;
+    const b = by.get(t.importId);
+    if (!b) by.set(t.importId, { id: t.importId, label: t.importLabel || "Statement", count: 1, from: t.date, to: t.date });
+    else { b.count++; if (t.date < b.from) b.from = t.date; if (t.date > b.to) b.to = t.date; }
+  }
+  return [...by.values()].sort((a, b) => b.to.getTime() - a.to.getTime());
 }

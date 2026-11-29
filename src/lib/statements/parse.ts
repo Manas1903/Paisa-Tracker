@@ -97,7 +97,7 @@ export function parseTable(rows: string[][]): ParseResult {
 
 // ---------- PDFs: text lines rebuilt from positioned pieces ----------
 
-export type PdfLine = { y: number; items: { x: number; s: string }[] };
+export type PdfLine = { y: number; items: { x: number; s: string; end?: number }[] }; // end = right edge, when known
 
 /** Statement PDFs: each transaction line starts with a date and has its amount(s) on the right.
  *  Bank accounts: [amount, closing balance], debit vs credit from the column (or balance movement).
@@ -105,10 +105,10 @@ export type PdfLine = { y: number; items: { x: number; s: string }[] };
 export function parsePdf(lines: PdfLine[], card: boolean): ParseResult {
   let opening: number | undefined;
   // Column positions from the header, when present (bank statements).
-  let xDebit: number | null = null, xCredit: number | null = null;
+  let xDebit: number | null = null, xCredit: number | null = null, endDebit: number | undefined, endCredit: number | undefined;
   for (const l of lines) {
-    const d = l.items.find((i) => H.debit.test(i.s)), c = l.items.find((i) => H.credit.test(i.s) && i !== d);
-    if (d && c) { xDebit = d.x; xCredit = c.x; break; }
+    const d = l.items.find((i) => H.debit.test(i.s.trim())), c = l.items.find((i) => H.credit.test(i.s.trim()) && i !== d);
+    if (d && c) { xDebit = d.x; xCredit = c.x; endDebit = d.end; endCredit = c.end; break; }
   }
   const out: (Parsed & { balance?: number })[] = [];
   let last: (Parsed & { balance?: number }) | null = null;
@@ -137,6 +137,8 @@ export function parsePdf(lines: PdfLine[], card: boolean): ParseResult {
     if (!amount) continue;
     const previousBalance: number | undefined = last ? last.balance : opening;
     if (card) credit = isCreditMark(amountText) || /payment\s*(?:received|recd)|pmt\s*(?:received|recvd|recd)|thank you|refund|reversal|cashback|emi conversion/i.test(desc);
+    else if (endDebit !== undefined && endCredit !== undefined && amountItem.end !== undefined) // right-aligned amounts: match right edges
+      credit = Math.abs(amountItem.end - endCredit) < Math.abs(amountItem.end - endDebit);
     else if (xDebit !== null && xCredit !== null) credit = Math.abs(amountItem.x - xCredit) < Math.abs(amountItem.x - xDebit);
     else if (balance !== undefined && previousBalance !== undefined) credit = balance > previousBalance;
     else if (isCreditMark(amountText) || /(?:^|\s)(?:cr|credit)$/i.test(suffix ?? "")) credit = true;
@@ -205,7 +207,7 @@ export type Draft = Txn & { include: boolean; note: string; key: string };
 
 /** Lines → reviewable transactions with categories, card payments, refunds and duplicates flagged.
  *  `account`: the card a card statement belongs to. `cards`: the user's card names (to guess bank-side bill payments). */
-export function toDrafts(lines: Parsed[], card: boolean, existing: Txn[], learned: Record<string, string>, opts: { account?: string; cards?: string[] } = {}): Draft[] {
+export function toDrafts(lines: Parsed[], card: boolean, existing: Txn[], learned: Record<string, string>, opts: { account?: string; cards?: string[]; salaryFrom?: string[] } = {}): Draft[] {
   const matched = new Set<string>();
   const near = (p: Parsed, merchant: string, days: number, type: Txn["type"], refund = false) => {
     const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "").trim();
@@ -229,9 +231,14 @@ export function toDrafts(lines: Parsed[], card: boolean, existing: Txn[], learne
     const unsure = !!p.uncertain;
     const type: TxnType = cardPay || unknownCardCredit ? "transfer" : refund ? "expense" : p.credit ? "income" : INVEST.test(p.desc) ? "invest" : "expense";
     const account = card ? opts.account ?? "" : cardPay ? guessCard(p.desc, opts.cards ?? []) : undefined;
+    // "Salary comes from" (Import sheet): when set, only credits from those payers are salary; otherwise guess by keyword.
+    const from = (opts.salaryFrom ?? []).map((w) => w.trim().toLowerCase()).filter(Boolean);
+    const fromEmployer = type === "income" && from.some((w) => p.desc.toLowerCase().replace(/\s+/g, " ").includes(w));
+    const salaryWord = from.length ? false : /salary|sal\b|payroll/i.test(p.desc);
     const category = type === "transfer" ? "Card bill"
+      : fromEmployer ? "Salary"
       : learned[merchant.toLowerCase()]
-        ?? (type === "income" ? (/salary|sal\b|payroll/i.test(p.desc) ? "Salary" : /interest|int\.pd/i.test(p.desc) ? "Interest" : "Other")
+        ?? (type === "income" ? (salaryWord ? "Salary" : /interest|int\.pd/i.test(p.desc) ? "Interest" : "Other")
           : type === "invest" ? "Mutual funds" : RULES.find(([re]) => re.test(p.desc))?.[1] ?? "Other");
     // A bill payment shows up on both the bank and the card statement: whichever is imported first wins.
     const dup = near(p, merchant, type === "transfer" ? TRANSFER_DUPLICATE_DAYS : DUPLICATE_WINDOW_DAYS, type, refund);

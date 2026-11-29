@@ -9,8 +9,8 @@ import { InviteSheet } from "./Invite";
 const since = (d: Date) => d.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
 
 /** Friends list: per-friend Shared stats switch, remove, and "Invite a friend" (opens InviteSheet in place). */
-export function PeopleSheet({ open, onClose, social, demo, onChange }: {
-  open: boolean; onClose: () => void; social: Social; demo: boolean; onChange: (s: Social) => void;
+export function PeopleSheet({ open, onClose, social, demo, onChange, onOpenFriend }: {
+  open: boolean; onClose: () => void; social: Social; demo: boolean; onChange: (s: Social) => void; onOpenFriend?: (friendId: string) => void;
 }) {
   const [inviting, setInviting] = useState(false);
   const [confirm, setConfirm] = useState<string | null>(null);
@@ -43,10 +43,10 @@ export function PeopleSheet({ open, onClose, social, demo, onChange }: {
               <li key={f.id} className="py-3">
                 <div className="flex items-center gap-3">
                   <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-pop-orange/15 text-sm font-black text-pop-orange">{f.name[0]?.toUpperCase()}</span>
-                  <span className="min-w-0 flex-1">
+                  <button type="button" onClick={() => onOpenFriend?.(f.id)} className="min-w-0 flex-1 text-left" aria-label={`Open ${f.name}`}>
                     <span className="block truncate text-sm font-medium">{f.name}</span>
-                    <span className="text-[11px] text-ink3">Friends since {since(f.since)}</span>
-                  </span>
+                    <span className="text-[11px] text-ink3">Friends since {since(f.since)} · tap for totals</span>
+                  </button>
                   <button type="button" onClick={() => setConfirm(f.id)} disabled={busy === f.id} className="shrink-0 rounded-full bg-soft px-3 py-1 text-[11px] font-bold text-pop-pink disabled:opacity-60">Remove</button>
                 </div>
                 <label className="mt-2 flex items-center justify-between gap-3 pl-12 text-xs text-ink2">
