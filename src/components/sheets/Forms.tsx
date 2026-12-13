@@ -177,7 +177,7 @@ export function RecurringForm({ open, onClose, onSave, initial, onDelete, pastCo
       <div className="grid grid-cols-2 gap-3">
         <Label text={kind === "SIP" ? "Fund name" : "Name"}>
           <input required value={name} onChange={(e) => setName(e.target.value)} className={field}
-            placeholder={{ EMI: "Car loan", SIP: "Nifty 50 Index", FD: "Bank FD", RD: "Recurring deposit", Subscription: "Netflix", Bill: "Electricity", Rent: "Rent", Salary: "Salary" }[kind]} />
+            placeholder={{ EMI: "Car loan", SIP: "Nifty 50 Index", FD: "Bank FD", RD: "Recurring deposit", Saving: "Savings account", Subscription: "Netflix", Bill: "Electricity", Rent: "Rent", Salary: "Salary" }[kind]} />
         </Label>
         <Label text={kind === "RD" ? "Monthly deposit ₹" : kind === "FD" ? "Deposit amount ₹" : kind === "EMI" ? "Monthly EMI ₹" : "Amount ₹"}>
           <input required inputMode="decimal" value={kind === "EMI" && loanCalcOn ? (calculatedEmi ? String(calculatedEmi) : "") : amount}

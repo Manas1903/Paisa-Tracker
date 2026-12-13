@@ -1,4 +1,4 @@
-import { CATEGORIES, emisPaid, expenseAmount, isCardSpend, monthsBetween, nextDue, paysFor, type Book, type Recurring, type Txn } from "./data";
+import { CATEGORIES, activeMonth, dueIn, emisPaid, expenseAmount, isCardSpend, monthsBetween, nextDue, paysFor, type Book, type Recurring, type Txn } from "./data";
 
 const CATEGORY_NAMES: string[] = CATEGORIES.map((c) => c.name);
 
@@ -68,7 +68,8 @@ function growth(invested: number, txns: Txn[], at: Date) {
 
 /** Value today of every SIP instalment, grown monthly at ANNUAL_RETURN. */
 function investValueAt(txns: Txn[], at: Date) {
-  return txns.reduce((s, t) => (t.type === "invest" && t.date < at ? s + t.amount * (1 + ANNUAL_RETURN / 12) ** monthsBetween(t.date, at) : s), 0);
+  // Money moved to your own savings account keeps its face value; only investments get the growth estimate.
+  return txns.reduce((s, t) => (t.type === "invest" && t.date < at ? s + t.amount * (t.category === "Savings" ? 1 : (1 + ANNUAL_RETURN / 12) ** monthsBetween(t.date, at)) : s), 0);
 }
 
 /** EMIs still to pay (amount × months left) at a date. */
@@ -266,7 +267,7 @@ export function reportCard({ txns, recurring }: Book, now: Date) {
   return { month: a.toLocaleDateString("en-IN", { month: "long" }), score, grade, lines };
 }
 
-export function challenges(txns: Txn[], now: Date, s: ReturnType<typeof streaks>, util: ReturnType<typeof cardUtilisation> = []) {
+export function challenges(txns: Txn[], now: Date, s: ReturnType<typeof streaks>, util: ReturnType<typeof cardUtilisation> = [], today?: { spent: number; budget: number }) {
   const delivery = txns.filter((t) => /swiggy|zomato/i.test(t.merchant)).sort((x, y) => y.date.getTime() - x.date.getTime())[0];
   const daysTracked = s.since ? Math.floor((now.getTime() - s.since.getTime()) / DAY) : 0;
   const sinceDelivery = Math.min(delivery ? Math.floor((now.getTime() - delivery.date.getTime()) / DAY) : Infinity, daysTracked);
@@ -275,6 +276,7 @@ export function challenges(txns: Txn[], now: Date, s: ReturnType<typeof streaks>
   const shopping = txns.reduce((a, t) => (t.type === "expense" && t.date >= m0 && t.category === "Shopping" ? a + expenseAmount(t) : a), 0);
   const coffee = sumMerch(["Starbucks", "Chai Point"]);
   return [
+    ...(today && today.budget > 0 ? [{ name: "Stay within today's left-to-spend", kind: "cap" as const, value: today.spent, goal: Math.round(today.budget), unit: "₹" }] : []),
     { name: "No food delivery for 7 days", kind: "streak", value: Math.min(sinceDelivery, 7), goal: 7, unit: "days" },
     { name: "Under ₹500 a day, 5 days running", kind: "streak", value: Math.min(s.lowRun, 5), goal: 5, unit: "days" },
     { name: "Shopping under ₹5,000 this month", kind: "cap", value: shopping, goal: 5000, unit: "₹" },
@@ -287,12 +289,13 @@ export function challenges(txns: Txn[], now: Date, s: ReturnType<typeof streaks>
 }
 
 /** "What it bought you" one-liners. */
-/** This month's spend per budgeted category: rings turn orange at 80%, red past 100%. */
+/** This month's spend per budgeted category: rings turn orange at 80%, red past 100%.
+ *  Trip spends are left out: they count against the trip's own budget, not the monthly one. */
 export function budgetStatus(txns: Txn[], budgets: Record<string, number>, now: Date) {
   const m0 = new Date(now.getFullYear(), now.getMonth(), 1);
   const dayShare = now.getDate() / new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
   return Object.entries(budgets).filter(([, b]) => b > 0).map(([cat, budget]) => {
-    const spent = txns.reduce((a, t) => (t.type === "expense" && t.date >= m0 && t.date <= now && (cat === "Other" ? !CATEGORY_NAMES.includes(t.category) : t.category === cat) ? a + expenseAmount(t) : a), 0);
+    const spent = txns.reduce((a, t) => (t.type === "expense" && !t.tripId && t.date >= m0 && t.date <= now && (cat === "Other" ? !CATEGORY_NAMES.includes(t.category) : t.category === cat) ? a + expenseAmount(t) : a), 0);
     const pct = spent / budget;
     return { cat, budget, spent, pct, left: budget - spent, onPace: pct <= dayShare + 0.05, level: pct >= 1 ? "over" as const : pct >= 0.8 ? "warn" as const : "ok" as const };
   }).sort((a, b) => b.pct - a.pct);
@@ -457,4 +460,71 @@ export function makeQuestions(txns: Txn[], now: Date, n = 5): Question[] {
   const classic = versusQuestions(txns, now, n);
   const mix = [...varied.slice(0, Math.max(n - 2, n - classic.length)), ...classic].slice(0, n);
   return mix.sort(() => Math.random() - 0.5);
+}
+
+// ---------- left to spend ----------
+const SALARY_CATS = ["Salary", "Flexipay"]; // "total salary" for the owner: salary + Flexipay
+
+/** Recurring items due in calendar month (y, m), salary included only when `salary`. FD: once, in its start month. */
+export function dueInMonth(recurring: Recurring[], y: number, m: number, salary: boolean) {
+  return recurring.filter((r) => (r.kind === "Salary") === salary).reduce((sum, r) => {
+    if (r.kind === "FD") return r.start.getFullYear() === y && r.start.getMonth() === m ? sum + r.amount : sum;
+    if (r.month !== undefined && r.month !== m) return sum;
+    return activeMonth(r, dueIn(y, m, r.day)) === null ? sum : sum + r.amount;
+  }, 0);
+}
+
+/** What's left to spend once commitments are taken out of salary + Flexipay, for each dashboard tab.
+ *  Income = the regular monthly salary + Flexipay from the profile (a month logged lower uses the logged amount; extra such as
+ *  bonuses never counts); without a profile salary, what was logged, else the recurring Salary. Year = profile salary × 12 when set.
+ *  Commitments = recurring EMIs, SIPs, FD/RD, rent, bills, subscriptions due, paid or not.
+ *  Spent = every other expense (your share of splits, card swipes on the swipe day); bills that pay a commitment don't count twice.
+ *  `txns` should be month-maths txns (late salary already moved to the next month). */
+export function spendingRoom(txns: Txn[], recurring: Recurring[], now: Date, salary?: Book["salary"]) {
+  const set = salary ? salary.salary + salary.flexipay : 0; // monthly salary + Flexipay from the profile menu
+  // Commitments that haven't ended (same test as the Monthly commitments card), however recently they were added.
+  const commitItems = recurring.filter((r) => r.kind !== "Salary" && (r.kind === "FD" || nextDue(r, now) !== null));
+  const monthCommit = (y: number, m: number) => commitItems.reduce((s, r) =>
+    s + (r.kind === "FD" ? (r.start.getFullYear() === y && r.start.getMonth() === m ? r.amount : 0) : r.month !== undefined ? (r.month === m ? r.amount : 0) : r.amount), 0);
+  const isCommitment = (t: Txn) => commitItems.some((r) => paysFor(t, r));
+  const day = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
+  const today = day(now), tomorrow = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1);
+  const spent = (a: Date, b: Date) => txns.reduce((s, t) => (t.type === "expense" && t.date >= a && t.date < b && !isCommitment(t) ? s + expenseAmount(t) : s), 0);
+  const income = (y: number, m: number) => {
+    const a = new Date(y, m, 1), b = new Date(y, m + 1, 1);
+    const inMonth = txns.filter((t) => t.type === "income" && t.date >= a && t.date < b && SALARY_CATS.includes(t.category));
+    const salaryLogged = inMonth.some((t) => t.category === "Salary");
+    const logged = inMonth.reduce((s, t) => s + t.amount, 0);
+    // Regular salary only: a lower logged month (pay cut, leave) counts as logged; bonuses or arrears above it never count.
+    if (set) return salaryLogged ? Math.min(logged, set) : set;
+    return salaryLogged ? logged : logged + dueInMonth(recurring, y, m, true);
+  };
+  const y = now.getFullYear(), m = now.getMonth();
+  const mStart = new Date(y, m, 1), mEnd = new Date(y, m + 1, 1);
+  const daysLeft = Math.round((mEnd.getTime() - today.getTime()) / 864e5); // today included
+
+  const mIncome = income(y, m), mCommit = monthCommit(y, m), mFree = mIncome - mCommit;
+  const mSpent = spent(mStart, tomorrow), beforeToday = spent(mStart, today);
+  const month = { income: mIncome, commitments: mCommit, free: mFree, spent: mSpent, left: mFree - mSpent, perDay: (mFree - mSpent) / daysLeft, daysLeft };
+
+  // Day: today's allowance = what was left this morning ÷ days left.
+  const allowance = (mFree - beforeToday) / daysLeft, todaySpent = spent(today, tomorrow);
+  const dayRoom = { budget: allowance, spent: todaySpent, left: allowance - todaySpent };
+
+  // Week (Mon–Sun, inside this month): days of the week still ahead × the daily allowance as of the week's start.
+  const wStart = new Date(Math.max(mStart.getTime(), today.getTime() - ((today.getDay() + 6) % 7) * 864e5));
+  const wEnd = new Date(Math.min(mEnd.getTime(), wStart.getTime() + 7 * 864e5 - ((wStart.getDay() + 6) % 7) * 864e5));
+  const wDays = Math.round((wEnd.getTime() - wStart.getTime()) / 864e5), daysFromWeekStart = Math.round((mEnd.getTime() - wStart.getTime()) / 864e5);
+  const wBudget = ((mFree - spent(mStart, wStart)) / daysFromWeekStart) * wDays, wSpent = spent(wStart, tomorrow);
+  const week = { budget: wBudget, spent: wSpent, left: wBudget - wSpent };
+
+  // Year: every month's income and commitments (expected salary for months still ahead), spending so far.
+  let yIncome = 0, yCommit = 0;
+  for (let k = 0; k < 12; k++) yIncome += income(y, k);
+  // A full year of commitments, like salary × 12: monthly items × 12, yearly ones once, an FD once (if it starts this year).
+  for (const r of commitItems) yCommit += r.kind === "FD" ? (r.start.getFullYear() === y ? r.amount : 0) : r.month !== undefined ? r.amount : r.amount * 12;
+  if (set) yIncome = set * 12; // the year from the profile salary, as asked
+  const yFree = yIncome - yCommit, ySpent = spent(new Date(y, 0, 1), tomorrow), monthsLeft = 12 - m;
+  const year = { income: yIncome, commitments: yCommit, free: yFree, spent: ySpent, left: yFree - ySpent, perMonth: (yFree - ySpent) / monthsLeft, monthsLeft };
+  return { day: dayRoom, week, month, year };
 }

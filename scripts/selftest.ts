@@ -5,15 +5,18 @@
  */
 import { readFileSync } from "node:fs";
 import * as XLSX from "xlsx";
-import { demoBook, importBatches, forMonthMaths, lastEmi, nextDue, maturityOf, nextCardDue, monthlyDayRule, expenseAmount, type Book, type Recurring, type Txn } from "../src/lib/data";
+import { cleanTags, colorOf, mergeOptions, demoBook, kindDefaults, filterByTags, importBatches, forMonthMaths, lastEmi, nextDue, maturityOf, nextCardDue, monthlyDayRule, expenseAmount, type Book, type Recurring, type Txn } from "../src/lib/data";
 import { budgetStatus } from "../src/lib/insights";
 import { bestCard, billingCycle, rewardRate, rewardsEarned, CARD_CATALOG } from "../src/lib/cards";
 import { CARD_REGISTRY, CARD_SOURCE_INFO } from "../src/lib/cardRegistry";
 import { remindersIcs } from "../src/lib/calendar";
 import { wrapped } from "../src/lib/wrapped";
+import { chartCategories, outflowTotals } from "../src/lib/periods";
+import { spendingRoom } from "../src/lib/insights";
 import { badges, bankFlow, cardUtilisation, challenges, fire, fundQuestions, makeQuestions, netWorth, reportCard, streaks } from "../src/lib/insights";
 import { dueItems, paidAt } from "@/components/cards/ComingUp";
 import { holdingCalc, holdingWarning } from "@/components/sheets/Forms";
+import { tripSummary } from "@/components/sheets/TripSheet";
 import { fixedIncomeHoldings } from "../src/lib/mf";
 import { stockPositions } from "../src/lib/stocks";
 import { total } from "../src/lib/periods";
@@ -241,6 +244,8 @@ ok("billing cycle: 16 Nov → 15 Dec", !!cyc && cyc.start.getDate() === 16 && cy
 // --- budgets
 const bst = budgetStatus([T(new Date(2026, 10, 3), 9000, "expense"), T(new Date(2026, 10, 4), 1000, "expense", "Amazon", "Shopping")], { Food: 8000, Shopping: 5000 }, now);
 ok("budget over / ok levels", bst.find((b) => b.cat === "Food")!.level === "over" && bst.find((b) => b.cat === "Shopping")!.level === "ok");
+const bTrip = budgetStatus([T(new Date(2026, 10, 3), 2000, "expense", "Uber", "Transport"), { ...T(new Date(2026, 10, 5), 9000, "expense", "IndiGo", "Transport"), tripId: "goa" }], { Transport: 5000 }, now);
+ok("budget: trip spends stay out of the monthly budget", bTrip[0].spent === 2000 && bTrip[0].level === "ok", bTrip);
 
 // --- split bills: your share is spending; friends' share leaves the bank, then comes back when settled
 const lunch = { ...T(new Date(2026, 10, 2), 1000, "expense", "Cafe", "Food", "UPI"), split: [{ name: "Aman", amount: 1000, settled: false }] };
@@ -265,6 +270,84 @@ const assumed = netWorth(demo, now).at(-1)!, real = netWorth(demo, now, undefine
 // The synthetic stock lots remain in net worth; the linked mutual funds use the supplied live value.
 ok("net worth uses live fund value when given", real.invest > 10 && real.invest < assumed.invest - 1000 && assumed.invest > 100000, { real: real.invest, assumed: assumed.invest });
 
+// --- your own categories (e.g. Trip) get their own steady colour, never Other's grey
+ok("custom category colour: not grey, same every time", colorOf("Trip", false) !== colorOf("Other", false) && colorOf("Trip", false) === colorOf("Trip", false) && colorOf("Food", false) === "#2a78d6", colorOf("Trip", false));
+
+// --- tags: one category per row (no double counting) + any number of tags for search and the dashboard filter
+ok("tags: cleaned, lowercased, no #, no duplicates", JSON.stringify(cleanTags(" #Goa, office,, goa ,Gift")) === JSON.stringify(["goa", "office", "gift"]));
+{
+  const tg = (amount: number, tags?: string[]) => ({ ...T(new Date(2026, 10, 3), amount, "expense"), tags });
+  const rows = [tg(100, ["office"]), tg(200, ["office", "reimbursable"]), tg(300), tg(400, ["gift"])];
+  const sum = (xs: Txn[]) => xs.reduce((a, t) => a + t.amount, 0);
+  ok("filter: only #office", sum(filterByTags(rows, ["office"], [])) === 300);
+  ok("filter: hide #reimbursable", sum(filterByTags(rows, [], ["reimbursable"])) === 800);
+  ok("filter: only #office, hide #reimbursable", sum(filterByTags(rows, ["office"], ["reimbursable"])) === 100);
+  ok("filter: none = everything, same rows", filterByTags(rows, [], []) === rows);
+}
+// --- left to spend: salary + Flexipay − commitments, then spent vs left; a logged rent bill isn't counted twice
+{
+  const now10 = new Date(2026, 11, 10, 12); // 10 Dec: 22 days left incl. today
+  const rec = (name: string, kind: Recurring["kind"], amount: number, type: Recurring["type"] = "expense"): Recurring =>
+    ({ id: name, name, kind, type, category: kind === "Salary" ? "Salary" : name, amount, day: 1, start: new Date(2026, 0, 1) });
+  const recurring = [rec("Salary", "Salary", 100000, "income"), rec("Rent", "Rent", 30000), rec("SIP", "SIP", 10000, "invest")];
+  const rows: Txn[] = [
+    { ...T(new Date(2026, 11, 1), 100000, "income", "Acme", "Salary") },
+    { ...T(new Date(2026, 11, 1), 5000, "income", "Acme", "Flexipay") },
+    { ...T(new Date(2026, 11, 2), 30000, "expense", "Rent", "Rent"), recurringId: "Rent" },   // pays a commitment
+    { ...T(new Date(2026, 11, 3), 4000, "expense", "Swiggy", "Food") },
+    { ...T(new Date(2026, 11, 10, 9), 500, "expense", "Chai", "Food") },                    // today
+  ];
+  const r = spendingRoom(rows, recurring, now10);
+  ok("left to spend: 1,05,000 − 40,000 = 65,000 free, 4,500 spent, 60,500 left", r.month.income === 105000 && r.month.commitments === 40000 && r.month.free === 65000 && r.month.spent === 4500 && r.month.left === 60500, r.month);
+  ok("left to spend: per day over the 22 days left", r.month.daysLeft === 22 && Math.round(r.month.perDay) === 2750, r.month);
+  ok("left to spend: today = (65,000 − 4,000) / 22 allowance, 500 spent", Math.round(r.day.budget) === 2773 && r.day.spent === 500, r.day);
+  const prof = { salary: 90000, flexipay: 10000 };
+  const unlogged = spendingRoom(rows.filter((t) => t.type !== "income"), recurring, now10, prof);
+  ok("profile salary: used while this month's salary isn't logged (1,00,000)", unlogged.month.income === 100000, unlogged.month);
+  ok("profile salary: a month logged lower uses the logged amount", spendingRoom(rows, recurring, now10, { salary: 120000, flexipay: 0 }).month.income === 105000);
+  ok("profile salary: a bonus above it never counts", spendingRoom([...rows, { ...T(new Date(2026, 11, 5), 50000, "income", "Acme", "Salary") }], recurring, now10, prof).month.income === 100000);
+  ok("profile salary: year = 1,00,000 × 12", unlogged.year.income === 1200000, unlogged.year);
+  const lateStart = recurring.map((x) => (x.kind === "Salary" ? x : { ...x, start: new Date(2026, 10, 1) })); // EMI/rent added to the app in Nov
+  const yr = spendingRoom(rows, lateStart, now10, prof).year;
+  ok("year commitments: monthly items × 12 even if added to the app late (4,80,000)", yr.commitments === 480000, yr);
+  const future = recurring.map((x) => (x.kind === "SIP" ? { ...x, start: new Date(2027, 0, 5) } : x)); // SIP set to start next month
+  ok("month commitments: every running commitment counts, even one starting next month (40,000)", spendingRoom(rows, future, now10, prof).month.commitments === 40000);
+  ok("month commitments: a finished EMI doesn't count", spendingRoom(rows, [...recurring, { ...recurring[1], id: "Old", name: "Old", kind: "EMI", amount: 9999, start: new Date(2024, 0, 1), tenure: 12 }], now10, prof).month.commitments === 40000);
+  ok("year commitments: a yearly item counts once", spendingRoom(rows, [...recurring, { ...recurring[1], id: "Ins", name: "Ins", kind: "Bill", amount: 12000, month: 2 }], now10, prof).year.commitments === 492000);
+  const withSaving = [...recurring, { ...recurring[1], id: "Save", name: "Savings account", kind: "Saving" as const, ...kindDefaults("Saving", "Savings account"), amount: 15000 }];
+  ok("saving: a commitment in left to spend (40,000 + 15,000)", spendingRoom(rows, withSaving, now10, prof).month.commitments === 55000);
+  ok("saving: set aside as 'invest' in category Savings", kindDefaults("Saving", "x").type === "invest" && kindDefaults("Saving", "x").category === "Savings");
+  const book1: Book = { txns: [{ ...T(new Date(2025, 0, 5), 15000, "invest", "Savings account", "Savings") }], recurring: [], goals: [], openingBalance: 15000 };
+  ok("saving: keeps its face value in net worth (no 12% growth)", Math.round(netWorth(book1, now10).at(-1)!.invest) === 15000, netWorth(book1, now10).at(-1));
+  const early = spendingRoom(rows.filter((t) => t.category !== "Salary"), recurring, now10);
+  ok("left to spend: salary not in yet → expected salary counts", early.month.income === 105000, early.month);
+}
+
+// --- dashboard breakdowns: your own categories by name, trips as one slice, card bills never counted as spending
+{
+  const at = new Date(2026, 10, 10), a = new Date(2026, 10, 1), b = new Date(2026, 11, 1);
+  const rows: Txn[] = [
+    { ...T(at, 1000, "expense", "Swiggy", "Food") },
+    { ...T(at, 4000, "expense", "Airbnb", "Stay") },                      // custom category
+    { ...T(at, 2500, "expense", "IndiGo", "Transport"), tripId: "goa" },   // on a trip
+    { ...T(at, 3000, "invest", "SIP", "Mutual funds") },
+    { ...T(at, 9999, "transfer", "Card bill", "Card bill") },              // bill payment: not spending
+  ];
+  const o = outflowTotals(rows, a, b, new Map([["goa", "Goa"]]));
+  ok("where it went: Stay by name, trip as one slice, investments, no card bill", JSON.stringify(o.map((x) => x.name)) === JSON.stringify(["Stay", "Investments", "Trip: Goa", "Food"]), o);
+  const cats = chartCategories(new Map([["Stay", 1], ["Food", 1]]), new Map([["Health", 1]]));
+  ok("category list: built-ins, then own (Health, Stay), Other last", cats.slice(-3).join() === "Health,Stay,Other" && cats[0] === "Food", cats);
+}
+ok("tags: at most 12 (fits the database cap)", cleanTags(Array.from({ length: 15 }, (_, i) => "t" + i)).length === 12);
+
+// --- trips: total, budget left, per day, by category (demo Goa trip: 4 days, budget 30,000)
+{
+  const demoTrips = demoBook(now);
+  const g = tripSummary(demoTrips.trips![0], demoTrips.txns);
+  ok("trip: Goa total 21,650 over 4 days, 8,350 left, 5 bills", g.total === 21650 && g.days === 4 && g.left === 8350 && g.bills.length === 5 && Math.round(g.perDay!) === 5413, g);
+  ok("trip: categories biggest first", g.categories[0].name === "Stay" && g.categories.length === 4, g.categories);
+}
+
 // --- bank PDF with right-aligned amount columns (fake data, same geometry as a real HDFC statement)
 {
   const cell = (x: number, s: string, end?: number) => ({ x, s, end: end ?? x + s.length * 4.5 });
@@ -283,6 +366,12 @@ ok("net worth uses live fund value when given", real.invest > 10 && real.invest 
   const listed = toDrafts(pdf.lines, false, [], {}, { salaryFrom: ["acme corp"] });
   ok("salary: with 'Salary comes from', only that payer is salary (not 'SALMAN')", listed.filter((d) => d.category === "Salary").length === 1 && listed[1].category === "Salary" && listed[2].category !== "Salary", listed.map((d) => d.category));
   ok("salary: without it, keyword guess still works", keyword[1].category === "Salary", keyword.map((d) => d.category));
+}
+
+{
+  const m = mergeOptions({ expense: ["Gym", " Pets "], mode: ["Amazon Pay"] }, { expense: ["gym", "Gifts", ""], income: ["Rent in"] });
+  ok("custom options: union, trimmed, case-insensitive dedupe keeps first spelling", JSON.stringify(m) === JSON.stringify({ expense: ["Gym", "Pets", "Gifts"], mode: ["Amazon Pay"], income: ["Rent in"] }), m);
+  ok("custom options: empty lists dropped", JSON.stringify(mergeOptions({ expense: [" "] }, {})) === "{}");
 }
 
 console.log(failed ? `\n${failed} FAILED` : "\nall passed");

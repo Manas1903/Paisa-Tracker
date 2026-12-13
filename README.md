@@ -38,9 +38,13 @@ My money app now splits bills with friends: a ₹2,000 dinner only counts ₹1,0
 
 | Area | Features |
 |---|---|
-| **Track** | Expenses, income (including Flexipay), investments with category, mode, note · search, edit, delete · custom categories and payment modes · one **＋** menu for every action |
+| **Voice entry (iPhone)** | Double-tap the back of the iPhone (or "Hey Siri, Paisa Voice") and say it: add, change, delete, split (linked or name-only friends, who paid, equal/custom/"owes all"), put on a trip, how you paid, settle up, mark a bill paid, undo · up to 5 things in one sentence ("Swiggy 200 and Uber 150 cash") · English, Hinglish or any Indian language · always a confirm step, saved all-or-nothing, one "undo" reverses the last voice action · follows exactly the same rules as doing it by hand · set up in Cards & settings → Voice entry (personal token + Shortcut) |
+| **Track** | Expenses, income (including Flexipay), investments with one category, mode, note · **tags** on any entry (as many as you like, on top of the category, so nothing counts twice) · search by merchant, category, #tag or trip · edit, delete · custom categories (shown by name in every chart, with their own colour) and payment modes, saved to your account so every device has them (yours only; a split shows its category to everyone in it) · one **＋** menu for every action |
+| **Left to spend** | Under the period tabs: salary + Flexipay − commitments (EMIs, SIPs, FD/RD, rent, bills, subscriptions) = free to spend, then spent and left; per day for the month, per month for the year; Day and Week show that window's allowance · 👤 → Salary & Flexipay sets the regular monthly salary (a lower logged month uses the logged amount; bonuses never count; year = salary × 12 minus commitments × 12, yearly items once) · also a per-day chip, a daily challenge, a "kept X% free" leaderboard stat |
+| **Tag filter** | Tap a tag at the top: once = only that tag, twice = hide it, again = off. Every number, chart and list follows the filter |
+| **Trips** | Create a trip (destination, dates and budget optional), pick it when adding an expense: trip page with total, budget left, per day, where it went, every bill; the dashboard shows it as one "Trip: Goa" slice. Deleting a trip keeps its expenses. **Shared trips**: add friends to a trip; picking it in Add expense splits the bill equally with everyone on it; members see the trip's shared bills and who owes whom on the trip; your own non-split trip expenses stay private; budget is per person |
 | **Recurring** | Loans/EMIs (principal, rate, tenure, calculated EMI and total repayment), SIPs, FDs/RDs, subscriptions, bills, rent, salary · **Coming up** list with *Mark paid* · edits apply "from now on" or "past + future" |
-| **Import** | HDFC Bank; HDFC, SBI (Pulse, BPCL Octane, PhonePe Black), OneCard, BOBCARD, IndusInd and Jupiter cards; any CSV/Excel/PDF · password PDFs · read on the device only · review every row · balance reconciliation (opening + credits − debits = closing) · refunds reduce spending · ambiguous rows need review · bill payments saved as transfers · **Past imports**: delete everything one statement added, in one tap |
+| **Import** | HDFC Bank; HDFC, SBI (Pulse, BPCL Octane, PhonePe Black), OneCard, BOBCARD, IndusInd and Jupiter cards; any CSV/Excel/PDF · password PDFs · read on the device only · review every row · balance reconciliation (opening + credits − debits = closing) · refunds reduce spending · ambiguous rows need review · bill payments saved as transfers · **Past imports**: delete everything one statement added, in one tap · tag every imported row at once · "Salary comes from" payers |
 | **Payments** | UPI vs cards vs other, month by month · each card this month vs last · "Where it went" shows spending by purchase date (including card swipes) and investments |
 | **Budgets** | Monthly limit per category with rings, "ahead of pace" and over-budget alerts |
 | **Cards, deeper** | Statement and due days · spend on this bill · estimated rewards · "best card for this spend" hint that applies saved caps, minimum spend, eligible-spend limits and exclusions |
@@ -72,22 +76,23 @@ Open the live link in **Safari** → Share → **Add to Home Screen** → sign i
 ```bash
 npm install
 npm run dev        # http://localhost:3000   (/preview = demo dashboard, no login)
-npm run check      # types + lint + logic self-tests (money, friends, splits, games)
+npm run check      # types + lint + logic self-tests (money, friends, splits, games, voice)
 npm run deploy     # check, then deploy to Vercel (run `npm run db:push` first if migrations changed)
 ```
 
 On a new laptop: `npm install`, `npx vercel login`, `npx vercel link --project finance-dash`, `npx vercel env pull .env.local`.
-Needs a `.env.local` with `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY`
+Needs a `.env.local` with `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` (optional: `NEXT_PUBLIC_POSTHOG_KEY`; `GEMINI_API_KEY` for voice, server only)
 (local Supabase via Docker, or the hosted project). Full setup, deploy steps and the rules the
 code relies on are in **[AGENTS.md](AGENTS.md)**.
 
 ## Stack
 
 Next.js 16 (client-rendered) · Tailwind CSS 4 · Motion · Apache ECharts · Supabase (Postgres, Auth, Row-Level Security) ·
-Vercel · pdf.js + SheetJS for statements · MF NAVs from AMFI via [mfapi.in](https://www.mfapi.in).
+Vercel (+ Web Analytics, Speed Insights) · PostHog (EU) · Gemini Flash-Lite free tier for voice · iOS Shortcuts · pdf.js + SheetJS for statements · MF NAVs from AMFI via [mfapi.in](https://www.mfapi.in).
 
 ## Privacy
 
 - Each account sees only its own rows (database-enforced Row-Level Security). The only exceptions: a shared split is visible to the people in it, and your shared stats (percentages only) to friends you switched sharing on for. Security checks: `scripts/friends-rls.ts`.
 - Statements are parsed in your browser; only the rows you approve are saved.
-- No analytics, no ads, no third-party trackers.
+- Usage analytics (PostHog EU, Vercel Web Analytics and Speed Insights) see clicks, page views and speed only: every text on screen and every input is masked, invite codes are stripped from URLs, users are identified by an anonymous id (never email), and no event carries amounts, names or merchants. No ads.
+- Voice entry sends only your spoken sentence and the names it may choose from (categories, cards, trips, friends, bills) to Google Gemini (free tier, which Google may use to improve its models); never amounts from your data or your rows. The voice token is stored only as a hash, works only for your own expenses, is capped at 50 uses a day and can be revoked in Settings. Security checks: `scripts/voice-rls.ts`.

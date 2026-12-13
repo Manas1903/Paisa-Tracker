@@ -3,7 +3,7 @@
 import { AnimatePresence, motion } from "motion/react";
 import { FileUp, Loader2, Lock, Trash2, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { CATEGORIES, expenseAmount, importBatches, type Txn } from "@/lib/data";
+import { CATEGORIES, cleanTags, expenseAmount, importBatches, type Txn } from "@/lib/data";
 import { fmt, fmtDate } from "@/lib/format";
 import { CheckCircle2, AlertTriangle } from "lucide-react";
 import { SOURCES, checkStatement, guessCard, parsePdf, parseTable, toDrafts, type Draft, type Source } from "@/lib/statements/parse";
@@ -25,6 +25,7 @@ export function ImportSheet({ open, onClose, existing, onImport, onDeleteImport,
 }) {
   const [confirmDel, setConfirmDel] = useState<string | null>(null);
   const [salaryFrom, setSalaryFrom] = useState(loadSalaryFrom);
+  const [importTags, setImportTags] = useState("");
   const batches = useMemo(() => importBatches(existing), [existing]);
   const [account, setAccount] = useState("");
 
@@ -85,7 +86,7 @@ export function ImportSheet({ open, onClose, existing, onImport, onDeleteImport,
     const learned = loadLearned();
     for (const r of picked) learned[r.merchant.toLowerCase()] = r.category;
     try { localStorage.setItem(LEARN_KEY, JSON.stringify(learned)); } catch {}
-    const ok = await onImport(picked.map((r): Txn => ({ id: r.id, date: r.date, amount: r.amount, type: r.type, category: r.category, merchant: r.merchant, mode: r.mode, account: r.account, isRefund: r.isRefund })), file?.name ?? "Statement");
+    const ok = await onImport(picked.map((r): Txn => ({ id: r.id, date: r.date, amount: r.amount, type: r.type, category: r.category, merchant: r.merchant, mode: r.mode, account: r.account, isRefund: r.isRefund, tags: cleanTags(importTags).length ? cleanTags(importTags) : undefined })), file?.name ?? "Statement");
     setBusy(false);
     if (ok) { setRows(null); setFile(null); setPassword(""); onClose(); }
   }
@@ -117,6 +118,8 @@ export function ImportSheet({ open, onClose, existing, onImport, onDeleteImport,
                   <input value={salaryFrom} placeholder="e.g. Acme Corp, Globex" className="mt-1 w-full rounded-xl border border-line bg-soft px-3 py-2 text-base font-normal outline-none focus:border-ink focus:bg-card"
                     onChange={(e) => { setSalaryFrom(e.target.value); try { localStorage.setItem(STORAGE.salaryFrom, e.target.value); } catch {} }} />
                 </label>
+                <input value={importTags} onChange={(e) => setImportTags(e.target.value)} placeholder="Tag every row (optional), e.g. goa trip"
+                  aria-label="Tag every imported row" className="w-full rounded-xl border border-line bg-soft px-3 py-2 text-base outline-none focus:border-ink focus:bg-card" />
                 <label className="flex cursor-pointer flex-col items-center gap-2 rounded-[24px] border-2 border-dashed border-line p-8 text-center hover:bg-soft">
                   <FileUp size={28} className="text-ink3" />
                   <span className="text-sm font-semibold">{file ? file.name : "Choose PDF, CSV or Excel"}</span>

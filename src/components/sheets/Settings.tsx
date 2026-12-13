@@ -7,12 +7,13 @@ import { Modal, field } from "@/components/sheets/Forms";
 import { CardChip } from "@/components/ui/CardChip";
 import { CARD_CATALOG, cardStyle, rewardsFor } from "@/lib/cards";
 import { CARD_REGISTRY, CARD_SOURCE_INFO } from "@/lib/cardRegistry";
+import { VoiceEntry } from "@/components/sheets/VoiceEntry";
 
 const num = (s: string) => s.replace(/[^\d]/g, "");
 
 /** Credit cards (name, limit, bill due day) and the salary cut-off day. */
-export function SettingsSheet({ open, onClose, cards, salaryCutoff, onSave }: {
-  open: boolean; onClose: () => void; cards: CreditCard[]; salaryCutoff: number | null;
+export function SettingsSheet({ open, onClose, cards, salaryCutoff, onSave, demo }: {
+  open: boolean; onClose: () => void; cards: CreditCard[]; salaryCutoff: number | null; demo?: boolean;
   onSave: (s: { cards: CreditCard[]; salaryCutoff: number | null }) => Promise<void>;
 }) {
   type RuleRow = { match: string; rate: string; cap: string; fallback: boolean };
@@ -150,6 +151,7 @@ export function SettingsSheet({ open, onClose, cards, salaryCutoff, onSave }: {
           </label>
         )}
       </div>
+      <VoiceEntry demo={demo} />
       {err && <p className="text-sm font-medium text-pop-pink">{err}</p>}
     </Modal>
   );

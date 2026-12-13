@@ -3,7 +3,7 @@
  * Shared stats are PERCENTAGES AND SCORES ONLY, never rupee amounts: `statsAreSafe` guards every publish.
  */
 import { displayCategory, expenseAmount, forMonthMaths, type Book, type Txn } from "./data";
-import { badges, budgetStatus, level, netWorth, reportCard, streaks, trackingSince } from "./insights";
+import { badges, budgetStatus, level, netWorth, reportCard, spendingRoom, streaks, trackingSince } from "./insights";
 import { total } from "./periods";
 import { LOW_SPEND_DAY } from "./config";
 import { DAY, ymd } from "./dates";
@@ -103,7 +103,7 @@ const COUNT_KEYS = new Set(["level", "streak"]);
 
 /** Privacy guard: only whitelisted keys; every number is a 0–100 percentage/score except level and streak (small counts). */
 export function statsAreSafe(s: SharedStats): boolean {
-  const allowed = new Set(["month", "savingsRate", "investRate", "fairScore", "fairParts", "prevFairScore", "prevSavingsRate", "grade", "level", "streak", "categoryPct", "days"]);
+  const allowed = new Set(["month", "leftPct", "savingsRate", "investRate", "fairScore", "fairParts", "prevFairScore", "prevSavingsRate", "grade", "level", "streak", "categoryPct", "days"]);
   for (const [k, v] of Object.entries(s)) {
     if (v === undefined) continue;
     if (!allowed.has(k) || !["number", "string", "object"].includes(typeof v) || v === null) return false;
@@ -134,6 +134,7 @@ export function buildSharedStats(book: Book, now: Date, lvl?: number): SharedSta
   const out: SharedStats = {
     month: monthKey(now),
     savingsRate: cur.savingsRate === null ? undefined : pct(cur.savingsRate),
+    leftPct: (() => { const r = spendingRoom(txns, book.recurring, now, book.salary).month; return r.free > 0 ? Math.max(0, Math.min(100, Math.round((r.left / r.free) * 100))) : undefined; })(),
     investRate: cur.investRate === null ? undefined : pct(cur.investRate),
     fairScore: cur.score,
     fairParts: cur.parts,

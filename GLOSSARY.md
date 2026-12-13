@@ -15,6 +15,14 @@ _Avoid_: Card expense, bill (alone)
 **Card due**:
 What you still owe a card: every charge on it, including friends' shares, minus card bill payments.
 
+**Custom category**:
+A category name a user adds for their own entries. It belongs to that user only and is available on every device they sign in on. A split that uses it shows it to every participant, and counts under it on their side too, but it is never added to a friend's own list.
+_Avoid_: Global category, tag
+
+**Voice entry**:
+Adding, changing, deleting or settling an expense by speaking, with a confirm step before anything changes. It follows exactly the same rules as doing it by hand in the app.
+_Avoid_: Voice command, AI entry
+
 ## Friends
 
 **Friend**:

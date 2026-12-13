@@ -3,7 +3,7 @@
  * oldest-first partial settles, split update text. No React, no network (data access: social.ts).
  * Words: GLOSSARY.md (Split, Participant, Payer, Share, Settle, Split update).
  */
-import { displayCategory, type SplitShare, type Txn } from "./data";
+import type { SplitShare, Txn } from "./data";
 import type { SharedSplit, Social, SplitUpdate } from "./social";
 
 const paise = (n: number) => Math.round(n * 100);
@@ -60,7 +60,7 @@ export function guessPlan(total: number, shares: Share[], payer: string): { plan
 export const SHARED_PREFIX = "split:";
 export const isSharedTxn = (t: Pick<Txn, "id">) => t.id.startsWith(SHARED_PREFIX);
 export const sharedSplitId = (t: Pick<Txn, "id">) => (isSharedTxn(t) ? t.id.slice(SHARED_PREFIX.length) : null);
-const nameOf = (social: Social, id: string) => social.names[id] ?? social.friends.find((f) => f.id === id)?.name ?? "Friend";
+export const friendName = (social: Social, id: string) => social.names[id] ?? social.friends.find((f) => f.id === id)?.name ?? "Friend";
 
 /** One friend share as SplitShare rows; a part-settled share becomes a settled and an unsettled row. */
 function asSplitShares(name: string, amount: number, settled: number): SplitShare[] {
@@ -79,13 +79,13 @@ export function sharedSplitTxns(social: Social): Txn[] {
   for (const s of social.splits) {
     const mine = s.shares.find((x) => x.userId === social.me);
     if (!mine) continue;
-    const base = { id: SHARED_PREFIX + s.id, date: s.date, amount: r2(mine.amount), type: "expense" as const, category: s.category, merchant: s.merchant };
+    const base = { id: SHARED_PREFIX + s.id, date: s.date, amount: r2(mine.amount), type: "expense" as const, category: s.category, merchant: s.merchant, tripId: s.tripId };
     if (s.payer === social.me) {
       const onCard = s.mine?.mode === "Card" && !!s.mine.account;
       out.push({ ...base, mode: s.mine?.mode ?? "Split", account: onCard ? s.mine!.account : undefined,
-        split: s.shares.filter((x) => x.userId !== social.me).flatMap((x) => asSplitShares(nameOf(social, x.userId), x.amount, x.settled)) });
+        split: s.shares.filter((x) => x.userId !== social.me).flatMap((x) => asSplitShares(friendName(social, x.userId), x.amount, x.settled)) });
     } else {
-      const name = nameOf(social, s.payer);
+      const name = friendName(social, s.payer);
       out.push({ ...base, mode: `Paid by ${name}`, paidBy: name, repaid: Math.min(r2(mine.settled), base.amount) });
     }
   }
@@ -102,7 +102,7 @@ const openOf = (s: SharedSplit, userId: string) => {
 /** Running total with each friend across all shared splits, both directions. net > 0: they owe me. */
 export function friendBalances(social: Social): FriendBalance[] {
   const by = new Map<string, FriendBalance>();
-  const get = (id: string) => by.get(id) ?? by.set(id, { id, name: nameOf(social, id), owesMe: 0, iOwe: 0, net: 0, open: [] }).get(id)!;
+  const get = (id: string) => by.get(id) ?? by.set(id, { id, name: friendName(social, id), owesMe: 0, iOwe: 0, net: 0, open: [] }).get(id)!;
   for (const s of social.splits) {
     if (!s.shares.some((x) => x.userId === social.me)) continue;
     for (const x of s.shares) if (x.userId !== social.me && (s.payer === social.me || x.userId === s.payer)) get(x.userId);
@@ -152,7 +152,7 @@ export function friendSummary(social: Social, friend: string, year: number | nul
     m.together = r2(m.together + s.total); m.mine = r2(m.mine + share(s, social.me)); m.theirs = r2(m.theirs + share(s, friend));
     if (s.payer === social.me) { iPaid++; m.moved = r2(m.moved + share(s, friend)); }
     else if (s.payer === friend) { theyPaid++; m.moved = r2(m.moved - share(s, social.me)); }
-    const cat = displayCategory(s.category);
+    const cat = s.category; // both of you already see the split's own category
     cats.set(cat, r2((cats.get(cat) ?? 0) + s.total));
     const p = places.get(s.merchant) ?? { amount: 0, count: 0 };
     places.set(s.merchant, { amount: r2(p.amount + s.total), count: p.count + 1 });
@@ -199,7 +199,7 @@ export function partialSettleItems(social: Social, friend: string, amount: numbe
 }
 
 // ---------- local state (demo mode, and mirroring a server write without a reload) ----------
-export type SplitInput = { id?: string; payer: string; total: number; date: Date; merchant: string; category: string; shares: Share[]; mine?: SharedSplit["mine"] };
+export type SplitInput = { id?: string; payer: string; total: number; date: Date; merchant: string; category: string; shares: Share[]; mine?: SharedSplit["mine"]; tripId?: string };
 
 /** Same rules as save_split: settled kept per person, capped at the new share; the payer's own share is never owed. */
 export function applySave(social: Social, input: SplitInput, id: string): Social {
@@ -209,6 +209,7 @@ export function applySave(social: Social, input: SplitInput, id: string): Social
     id, payer: input.payer, total: r2(input.total), date: input.date, merchant: input.merchant, category: input.category,
     shares: input.shares.map((x) => ({ userId: x.userId, amount: r2(x.amount), settled: x.userId === input.payer ? 0 : Math.min(prevSettled.get(x.userId) ?? 0, r2(x.amount)) })),
     mine: input.payer === social.me ? input.mine ?? (old?.payer === input.payer ? old.mine : undefined) : undefined,
+    tripId: input.tripId,
   };
   const splits = old ? social.splits.map((s) => (s.id === id ? next : s)) : [next, ...social.splits];
   return { ...social, splits };
@@ -227,7 +228,7 @@ export const applyDelete = (social: Social, id: string): Social => ({ ...social,
 // ---------- split updates ----------
 /** One line for the updates pop-up, plus what Undo would set back (settle lines only). */
 export function describeUpdate(u: SplitUpdate, social: Social): { text: string; undo?: Settle[] } {
-  const who = nameOf(social, u.actor);
+  const who = friendName(social, u.actor);
   const snap = u.after ?? u.before;
   const what = snap?.merchant || "a split";
   if (u.action === "added") return { text: `${who} added ${what}: ${money(Number(snap?.total ?? 0))}` };
@@ -242,11 +243,30 @@ export function describeUpdate(u: SplitUpdate, social: Social): { text: string; 
   if (!changed.length) return { text: `${who} updated ${what}` };
   const parts = changed.map((x) => {
     const d = r2(Number(x.settled) - (before.get(x.user_id) ?? 0));
-    const whose = x.user_id === u.actor ? "" : x.user_id === social.me ? "your " : `${nameOf(social, x.user_id)}'s `;
+    const whose = x.user_id === u.actor ? "" : x.user_id === social.me ? "your " : `${friendName(social, x.user_id)}'s `;
     return d > 0 ? `${whose}${money(d)} as settled` : `${whose}${money(-d)} as not settled`;
   });
   return {
     text: `${who} marked ${parts.join(", ")} on ${what}`,
     undo: changed.map((x) => ({ splitId: u.splitId, userId: x.user_id, settled: before.get(x.user_id) ?? 0 })),
   };
+}
+
+/** Everyone on a trip, from its shared bills: what each paid, their share, and what is still open
+ *  (+ = the group owes them, − = they owe). Open amounts net to zero across the trip. */
+export function tripBalances(social: Social, tripId: string) {
+  const by = new Map<string, { id: string; name: string; paid: number; share: number; open: number }>();
+  const get = (id: string) => by.get(id) ?? by.set(id, { id, name: id === social.me ? "You" : friendName(social, id), paid: 0, share: 0, open: 0 }).get(id)!;
+  const bills = social.splits.filter((s) => s.tripId === tripId);
+  for (const s of bills) {
+    get(s.payer).paid = r2(get(s.payer).paid + s.total);
+    for (const x of s.shares) {
+      get(x.userId).share = r2(get(x.userId).share + x.amount);
+      if (x.userId === s.payer) continue;
+      const left = r2(x.amount - x.settled);
+      get(x.userId).open = r2(get(x.userId).open - left);
+      get(s.payer).open = r2(get(s.payer).open + left);
+    }
+  }
+  return { bills, total: r2(bills.reduce((a, s) => a + s.total, 0)), people: [...by.values()].sort((a, b) => b.paid - a.paid) };
 }

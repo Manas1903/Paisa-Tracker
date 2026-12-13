@@ -2,17 +2,17 @@
 
 import { AnimatePresence, motion } from "motion/react";
 import {
-  ArrowDownRight, ArrowUpRight, BarChart3, CalendarPlus, FileSpreadsheet, Printer, Settings, Sparkles, CreditCard as CreditCardIcon, FileUp, LogOut, SlidersHorizontal, Trash2, CalendarClock, CalendarDays, Car, Flame, GitFork, Landmark, Lightbulb, LineChart, ListOrdered,
+  ArrowDownRight, ArrowUpRight, Plane, Tag, BarChart3, CalendarPlus, FileSpreadsheet, Printer, Settings, Sparkles, CreditCard as CreditCardIcon, FileUp, LogOut, SlidersHorizontal, Trash2, CalendarClock, CalendarDays, Car, Flame, GitFork, Landmark, Lightbulb, LineChart, ListOrdered,
   Moon, PieChart, PiggyBank, Plus, Receipt, Repeat, Scale, Store, Sun, TrendingUp, UserPlus, Users, Wallet,
 } from "lucide-react";
 import confetti from "canvas-confetti";
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { CATEGORIES, colorOf, displayCategory, emisPaid, expenseAmount, forMonthMaths, lastEmi, nextDue, type Book, type Goal, type Layout, type Recurring, type Txn } from "@/lib/data";
-import { addGoal, addRecurring, addTxn, addTxns, deleteImport, deleteRow, saveLayout, saveSettings, setOpeningBalance, supabase, updateGoal, updateRecurring, updateTxn } from "@/lib/store";
+import { colorOf, filterByTags, emisPaid, forMonthMaths, lastEmi, nextDue, type Book, type CustomOptions, mergeOptions, type Goal, type Layout, type Recurring, type Trip, type Txn } from "@/lib/data";
+import { addGoal, addRecurring, addTripMember, addTxn, addTxns, deleteImport, deleteRow, removeTripMember, saveTrip as storeTrip, saveLayout, saveSettings, setOpeningBalance, supabase, updateGoal, updateRecurring, updateTxn } from "@/lib/store";
 import { BalanceForm, GoalForm, RecurringForm } from "@/components/sheets/Forms";
 import { fmt, fmtDate, fmtShort } from "@/lib/format";
-import { PERIODS, PERIOD_WORD, bucketLabels, cumulative, groupBy, inRange, pctChange, ranges, total, type Period } from "@/lib/periods";
-import { badges, budgetStatus, cardUtilisation, challenges, fire, level, milestone, netWorth, reframes, reportCard, streaks, ymd } from "@/lib/insights";
+import { PERIODS, PERIOD_WORD, bucketLabels, cumulative, groupBy, inRange, pctChange, ranges, total, type Period, chartCategories, outflowTotals, spendLabel } from "@/lib/periods";
+import { badges, budgetStatus, cardUtilisation, challenges, fire, level, milestone, netWorth, reframes, reportCard, spendingRoom, streaks, ymd } from "@/lib/insights";
 import { Ticker } from "@/components/ui/Ticker";
 import { QuickAdd } from "@/components/sheets/QuickAdd";
 import { Game } from "@/components/cards/Game";
@@ -48,6 +48,7 @@ import { FriendSheet } from "@/components/sheets/FriendSheet";
 import { UpdatesSheet } from "@/components/sheets/Updates";
 import { Leaderboard } from "@/components/cards/Leaderboard";
 import { Modal } from "@/components/sheets/Forms";
+import { TripSheet, tripSummary } from "@/components/sheets/TripSheet";
 import { DAY } from "@/lib/dates";
 import {
   Chart, barsOption, chartTheme, compareBarsOption, donutOption, heatmapOption, sankeyOption, trendOption, type Flow, type Slice,
@@ -56,7 +57,7 @@ import {
 const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
 const KIND_STYLE: Record<string, string> = {
   Salary: "bg-pop-green text-white", EMI: "bg-pop-blue text-white", SIP: "bg-pop-purple text-white", FD: "bg-pop-green text-white", RD: "bg-pop-blue text-white",
-  Subscription: "bg-pop-pink text-white", Bill: "bg-pop-yellow text-black", Rent: "bg-pop-orange text-white",
+  Subscription: "bg-pop-pink text-white", Bill: "bg-pop-yellow text-black", Rent: "bg-pop-orange text-white", Saving: "bg-pop-lime text-black",
 };
 
 function useTheme() {
@@ -95,7 +96,23 @@ export default function Dashboard({ book, setBook, email, onReset }: {
   }, [demo]);
   // My share of shared splits joins my own entries for every total. Never saved: `book.txns` is what gets saved.
   const shared = useMemo(() => (social ? sharedSplitTxns(social) : []), [social]);
-  const rawTxns = useMemo(() => [...book.txns, ...shared], [book.txns, shared]); // real dates: lists, editing, duplicate checks
+  // Dashboard tag filter: tap a tag once = only rows with it, twice = hide rows with it, three times = off.
+  const [tagOnly, setTagOnly] = useState<string[]>([]);
+  const [tagHide, setTagHide] = useState<string[]>([]);
+  const allTags = useMemo(() => {
+    const n = new Map<string, number>();
+    for (const t of book.txns) for (const x of t.tags ?? []) n.set(x, (n.get(x) ?? 0) + 1);
+    return [...n].sort((a, b) => b[1] - a[1]).map(([x]) => x);
+  }, [book.txns]);
+  const cycleTag = (x: string) => {
+    if (tagOnly.includes(x)) { setTagOnly((v) => v.filter((y) => y !== x)); setTagHide((v) => [...v, x]); }
+    else if (tagHide.includes(x)) setTagHide((v) => v.filter((y) => y !== x));
+    else setTagOnly((v) => [...v, x]);
+  };
+  // real dates: lists, editing, duplicate checks. The tag filter applies to every total, chart and list.
+  const rawTxns = useMemo(() => filterByTags([...book.txns, ...shared], tagOnly, tagHide), [book.txns, shared, tagOnly, tagHide]);
+  const trips = useMemo(() => book.trips ?? [], [book.trips]);
+  const tripName = useMemo(() => new Map(trips.map((t) => [t.id, t.name])), [trips]);
   const calcBook = useMemo(() => ({ ...book, txns: rawTxns }), [book, rawTxns]);
   // Month maths: late-month salary counts for the next month (setting).
   const txns = useMemo(() => forMonthMaths(rawTxns, book.salaryCutoff), [rawTxns, book.salaryCutoff]);
@@ -103,7 +120,7 @@ export default function Dashboard({ book, setBook, email, onReset }: {
   const [payPreset, setPayPreset] = useState<Partial<Txn> | null>(null);
   const [period, setPeriod] = useState<Period>("month");
   const [adding, setAdding] = useState(false);
-  const [form, setForm] = useState<"recurring" | "goal" | "balance" | "customize" | "import" | "settings" | "budgets" | "wrapped" | null>(null);
+  const [form, setForm] = useState<"recurring" | "goal" | "balance" | "customize" | "import" | "settings" | "budgets" | "wrapped" | "salary" | null>(null);
   const layout = book.layout;
   const [editTxn, setEditTxn] = useState<Txn | null>(null);
   const [editRec, setEditRec] = useState<Recurring | null>(null);
@@ -156,6 +173,7 @@ export default function Dashboard({ book, setBook, email, onReset }: {
   const fixedIncome = useMemo(() => fixedIncomeHoldings(recurring, rawTxns, now), [recurring, rawTxns, now]);
   const stocks = useMemo(() => stockPositions(rawTxns, book.stockQuotes ?? {}, now), [rawTxns, book.stockQuotes, now]);
 
+  const room = useMemo(() => spendingRoom(txns, recurring, now, book.salary), [txns, recurring, now, book.salary]);
   // ---- motivation ----
   const mot = useMemo(() => {
     const s = streaks(txns, now);
@@ -179,10 +197,10 @@ export default function Dashboard({ book, setBook, email, onReset }: {
       rc: reportCard(calcBook, now),
       f: fire(calcBook, now, mfNow),
       budgets: budgetStatus(txns, calcBook.budgets ?? {}, now),
-      ch: challenges(txns, now, s, cardUtilisation(calcBook)),
+      ch: challenges(txns, now, s, cardUtilisation(calcBook), room.day),
       lines: reframes(calcBook, now),
     };
-  }, [calcBook, txns, now, mf.holdings, fixedIncome, stocks]);
+  }, [calcBook, txns, now, mf.holdings, fixedIncome, stocks, room]);
 
   // What friends see (percentages only) and XP from friend challenges.
   const mine = useMemo(() => buildSharedStats(calcBook, now, mot.lv.n), [calcBook, now, mot.lv.n]);
@@ -218,24 +236,12 @@ export default function Dashboard({ book, setBook, email, onReset }: {
   }, [mot.ms.justCrossed]);
 
   // ---- charts ----
-  const cats = useMemo(() => [...CATEGORIES.map((c) => c.name), "Other"], []);
-  const byCat = useMemo(() => groupBy(txns, "expense", r.curStart, r.now, (t) => displayCategory(t.category)), [txns, r]);
-  const byCatPrev = useMemo(() => groupBy(txns, "expense", r.prevStart, r.prevSameTime, (t) => displayCategory(t.category)), [txns, r]);
-  // This chart groups expense and investment transactions by date; bill repayments are transfers.
-  const outflows = useMemo(() => {
-    const sums = new Map<string, number>();
-    for (const t of txns) {
-      if (!inRange(t, r.curStart, r.now)) continue;
-      let name: string | null = null;
-      if (t.type === "expense") name = displayCategory(t.category);
-      else if (t.type === "invest") name = "Investments";
-      if (name) sums.set(name, (sums.get(name) ?? 0) + (t.type === "expense" ? expenseAmount(t) : t.amount));
-    }
-    const fixed = new Set(cats);
-    return [...sums].filter(([, value]) => value > 0).map(([name, value]) => ({
-      name, value, color: name === "Investments" ? (dark ? "#b9f26a" : "#56820e") : colorOf(fixed.has(name) ? name : "Other", dark),
-    })).sort((a, b) => b.value - a.value);
-  }, [txns, r, dark, cats]);
+  const byCat = useMemo(() => groupBy(txns, "expense", r.curStart, r.now, (t) => t.category), [txns, r]);
+  const byCatPrev = useMemo(() => groupBy(txns, "expense", r.prevStart, r.prevSameTime, (t) => t.category), [txns, r]);
+  const cats = useMemo(() => chartCategories(byCat, byCatPrev), [byCat, byCatPrev]);
+  const outflows = useMemo(() => outflowTotals(txns, r.curStart, r.now, tripName).map((o) => ({
+    ...o, color: o.name === "Investments" ? (dark ? "#b9f26a" : "#56820e") : colorOf(o.name.startsWith("Trip: ") ? "Trip" : o.name, dark),
+  })), [txns, r, dark, tripName]);
   const slices: Slice[] = outflows;
   const spentTotal = slices.reduce((s, x) => s + x.value, 0);
   const refundTotal = txns.reduce((sum, t) => sum + (inRange(t, r.curStart, r.now) && t.type === "expense" && t.isRefund ? t.amount : 0), 0);
@@ -267,9 +273,9 @@ export default function Dashboard({ book, setBook, email, onReset }: {
 
   const flow = useMemo(() => {
     const fr = period === "day" || period === "week" ? ranges("month", now) : r;
-    const taken = new Set([...cats, "Income", "Invested", "Cash left"]); // sankey node names must be unique
+    const exp = groupBy(txns, "expense", fr.curStart, fr.now, (t) => spendLabel(t, tripName));
+    const taken = new Set([...exp.keys(), "Income", "Invested", "Cash left"]); // sankey node names must be unique
     const inc = groupBy(txns, "income", fr.curStart, fr.now, (t) => (taken.has(t.category) ? `${t.category} (income)` : t.category));
-    const exp = groupBy(txns, "expense", fr.curStart, fr.now, (t) => displayCategory(t.category));
     const invested = total(txns, "invest", fr.curStart, fr.now);
     const income = [...inc.values()].reduce((a, b) => a + b, 0);
     const spent = [...exp.values()].reduce((a, b) => a + b, 0);
@@ -277,13 +283,13 @@ export default function Dashboard({ book, setBook, email, onReset }: {
     const nodes: Slice[] = [...inc.keys()].map((k) => ({ name: k, value: 0, color: neutral }));
     const links: Flow[] = [...inc].map(([k, v]) => ({ source: k, target: "Income", value: v }));
     nodes.push({ name: "Income", value: 0, color: neutral });
-    for (const c of cats) if (exp.get(c)) { nodes.push({ name: c, value: 0, color: colorOf(c, dark) }); links.push({ source: "Income", target: c, value: exp.get(c)! }); }
+    for (const [c] of [...exp].sort((a, b) => b[1] - a[1])) if (exp.get(c)! > 0) { nodes.push({ name: c, value: 0, color: colorOf(c.startsWith("Trip: ") ? "Trip" : c, dark) }); links.push({ source: "Income", target: c, value: exp.get(c)! }); }
     if (invested) { nodes.push({ name: "Invested", value: 0, color: dark ? "#f0efec" : "#0b0b0b" }); links.push({ source: "Income", target: "Invested", value: invested }); }
     const saved = income - spent - invested;
     if (saved > 0) { nodes.push({ name: "Cash left", value: 0, color: T.muted }); links.push({ source: "Income", target: "Cash left", value: saved }); }
     return { option: income ? sankeyOption(T, nodes, links) : null, label: fr === r ? `this ${period}` : "this month" };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [T, txns, period, r, now]);
+  }, [T, txns, period, r, now, tripName]);
 
   const months12 = useMemo(() => Array.from({ length: 12 }, (_, i) => {
     const a = new Date(now.getFullYear(), now.getMonth() - 11 + i, 1);
@@ -314,7 +320,7 @@ export default function Dashboard({ book, setBook, email, onReset }: {
     return heatmapOption(T, days, ymd(from), ymd(now));
   }, [T, mot.s.daily, now]);
 
-  const commitments = (["EMI", "SIP", "RD", "Subscription", "Bill"] as const).map((k) => ({
+  const commitments = (["EMI", "SIP", "RD", "Saving", "Subscription", "Bill"] as const).map((k) => ({
     kind: k,
     amount: recurring.filter((x) => x.kind === k && nextDue(x, now)).reduce((s, x) => s + (x.month === undefined ? x.amount : x.amount / 12), 0),
   }));
@@ -322,8 +328,8 @@ export default function Dashboard({ book, setBook, email, onReset }: {
   const merchants = [...groupBy(txns, "expense", r.curStart, r.now, (t) => t.merchant)].sort((a, b) => b[1] - a[1]).slice(0, 6);
   const q = query.trim().toLowerCase();
   const matching = useMemo(() => [...rawTxns]
-    .filter((t) => !q || [t.merchant, t.category, t.mode, String(t.amount)].some((v) => v.toLowerCase().includes(q)))
-    .sort((a, b) => b.date.getTime() - a.date.getTime()), [rawTxns, q]);
+    .filter((t) => !q || [t.merchant, t.category, t.mode, String(t.amount), ...(t.tags ?? []).map((x) => `#${x}`), (t.tripId && tripName.get(t.tripId)) || ""].some((v) => v.toLowerCase().includes(q)))
+    .sort((a, b) => b.date.getTime() - a.date.getTime()), [rawTxns, q, tripName]);
   const recent = matching.slice(0, showN);
 
   async function add(t: Txn): Promise<boolean> {
@@ -385,6 +391,33 @@ export default function Dashboard({ book, setBook, email, onReset }: {
     try { const row = await updateGoal(g); setBook((b) => ({ ...b, goals: b.goals.map((x) => (x.id === row.id ? row : x)) })); flash("Goal updated"); }
     catch (e) { fail(e); throw e; }
   }
+  const [tripOpen, setTripOpen] = useState<Trip | "new" | null>(null);
+  async function persistTrip(t: Trip) {
+    const saved = demo ? { ...t, id: t.id || crypto.randomUUID(), createdBy: t.createdBy ?? social?.me, members: t.members ?? [social?.me ?? "me"] } : await storeTrip(t);
+    setBook((b) => ({ ...b, trips: [saved, ...(b.trips ?? []).filter((x) => x.id !== saved.id)] }));
+    flash(t.id ? "Trip saved" : "Trip created");
+  }
+  const setTrip = (t: Trip) => { setBook((b) => ({ ...b, trips: (b.trips ?? []).map((x) => (x.id === t.id ? t : x)) })); setTripOpen((o) => (o && o !== "new" && o.id === t.id ? t : o)); };
+  async function addMember(t: Trip, friendId: string) {
+    if (!demo) await addTripMember(t.id, friendId);
+    setTrip({ ...t, members: [...(t.members ?? []), friendId] });
+    flash(`${social?.names[friendId] ?? "Friend"} added to ${t.name}`);
+  }
+  async function removeMember(t: Trip, userId: string) {
+    if (!demo) await removeTripMember(t.id, userId);
+    if (userId === social?.me) { // left the trip: it's gone from your list, your own expenses unlinked
+      setBook((b) => ({ ...b, trips: (b.trips ?? []).filter((x) => x.id !== t.id), txns: b.txns.map((x) => (x.tripId === t.id ? { ...x, tripId: undefined } : x)) }));
+      setTripOpen(null); flash(`You left ${t.name}`);
+    } else setTrip({ ...t, members: (t.members ?? []).filter((x) => x !== userId) });
+  }
+  async function removeTrip(t: Trip) {
+    try {
+      if (!demo) await deleteRow("trips", t.id); // its expenses stay, just no longer on a trip
+      setBook((b) => ({ ...b, trips: (b.trips ?? []).filter((x) => x.id !== t.id), txns: b.txns.map((x) => (x.tripId === t.id ? { ...x, tripId: undefined } : x)) }));
+      setTripOpen(null); flash("Trip deleted");
+    } catch (e) { fail(e); }
+  }
+
   async function removeGoal(id: string) {
     try { await deleteRow("goals", id); setBook((b) => ({ ...b, goals: b.goals.filter((x) => x.id !== id) })); flash("Deleted"); }
     catch (e) { fail(e); throw e; }
@@ -405,6 +438,24 @@ export default function Dashboard({ book, setBook, email, onReset }: {
     quoteWrite.current = quoteWrite.current.catch(() => {}).then(() => saveSettings({ stockQuotes: next }));
     void quoteWrite.current.catch(() => {});
   }
+  /** Own categories / modes live in the profile (per user, every device). */
+  function addOption(list: string, value: string) {
+    const next = mergeOptions(book.customOptions ?? {}, { [list]: [value] });
+    setBook((b) => ({ ...b, customOptions: next }));
+    if (!demo) saveSettings({ customOptions: next }).catch((e) => flash(`Not saved: ${e instanceof Error ? e.message : e}`));
+  }
+  // One-time move: options this device kept in localStorage (before they were saved per user) merge into the profile.
+  useEffect(() => {
+    if (demo) return;
+    let local: CustomOptions = {};
+    try { local = JSON.parse(localStorage.getItem(STORAGE.customOptions) ?? "{}"); } catch {}
+    if (!Object.keys(local).length) return;
+    const next = mergeOptions(book.customOptions ?? {}, local);
+    saveSettings({ customOptions: next })
+      .then(() => { setBook((b) => ({ ...b, customOptions: next })); localStorage.removeItem(STORAGE.customOptions); })
+      .catch(() => {}); // keep the local copy and retry next open
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
   const addCard = (name: string) => { if (!cards.some((c) => c.name.toLowerCase() === name.toLowerCase())) saveCardsSettings({ cards: [...cards, { name }] }).catch(() => {}); };
 
   /** Mark every open share of this friend as paid back. */
@@ -642,6 +693,33 @@ export default function Dashboard({ book, setBook, email, onReset }: {
     { key: "leaderboard", title: "Friends leaderboard", node: social && (
       <Leaderboard social={social} onSocial={(f) => setSocial((s) => (s ? f(s) : s))} mine={mine} goals={book.goals} now={now} demo={demo} i={1} />
     ) },
+    { key: "trips", title: "Trips", node: (
+      <Card i={1} title="Trips" subtitle="Holidays and what they cost" icon={<Plane size={16} />} pop="blue"
+        action={<button onClick={() => setTripOpen("new")} className="flex items-center gap-1 rounded-full bg-ink px-3 py-1.5 text-xs font-semibold text-card"><Plus size={14} /> New trip</button>}>
+        {!trips.length ? <Empty>Planning a trip? Create it, then pick it when you add an expense.</Empty> : (
+          <ul className="divide-y divide-line">
+            {trips.map((t) => {
+              const sm = tripSummary(t, rawTxns);
+              return (
+                <li key={t.id}>
+                  <button type="button" onClick={() => setTripOpen(t)} className="flex w-full items-center gap-3 py-2.5 text-left">
+                    <span className="grid h-9 w-9 shrink-0 place-items-center rounded-[12px] bg-pop-blue/15 text-base">✈️</span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-sm font-semibold">{t.name}</span>
+                      <span className="text-[11px] text-ink3">{[t.destination, t.startsOn && fmtDate(t.startsOn)].filter(Boolean).join(" · ") || `${sm.bills.length} bills`}</span>
+                    </span>
+                    <span className="text-right">
+                      <span className="block text-sm font-bold tabular-nums">{fmt(sm.total)}</span>
+                      {t.budget && <span className={`text-[11px] ${sm.left! < 0 ? "text-pop-pink" : "text-ink3"}`}>{sm.left! < 0 ? `${fmt(-sm.left!)} over` : `of ${fmt(t.budget)}`}</span>}
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </Card>
+    ) },
     { key: "goals", title: "Goals", node: (
             <GoalsCard i={0} now={now} goals={book.goals} loan={[...emis].sort((a, b) => b.tenure! - a.tenure!)[0]} action={plus("goal", "Add goal")}
               onEdit={(g) => { setEditGoal(g); setForm("goal"); }} />
@@ -699,13 +777,15 @@ export default function Dashboard({ book, setBook, email, onReset }: {
                       <button type="button" onClick={() => { const id = sharedSplitId(t); if (id) setOpenSplit(id); else setEditTxn(t); }} className="flex w-full items-center gap-3 px-2 py-2.5 text-left">
                       {t.account ? <CardChip name={t.account} /> : (
                         <span className="grid h-9 w-9 shrink-0 place-items-center rounded-[12px] text-xs font-black text-white"
-                          style={{ background: t.type === "expense" ? colorOf(displayCategory(t.category), dark) : t.type === "income" ? "#10b981" : "#8b5cf6" }}>
+                          style={{ background: t.type === "expense" ? colorOf(t.category, dark) : t.type === "income" ? "#10b981" : "#8b5cf6" }}>
                           {t.merchant[0]}
                         </span>
                       )}
                       <div className="min-w-0 flex-1">
                         <div className="truncate text-sm font-medium">{t.merchant}</div>
-                        <div className="text-[11px] text-ink3">{t.category} · {t.account ?? t.mode} · {fmtDate(t.date)}</div>
+                        <div className="text-[11px] text-ink3">{t.category} · {t.account ?? t.mode} · {fmtDate(t.date)}
+                          {t.tripId && tripName.has(t.tripId) && <span className="ml-1 font-semibold text-ink2">✈️ {tripName.get(t.tripId)}</span>}
+                          {t.tags?.map((x) => <span key={x} className="ml-1 text-ink2">#{x}</span>)}</div>
                       </div>
                       <span className={`text-sm font-bold tabular-nums ${t.type === "income" || t.isRefund ? "text-pop-green" : t.type === "transfer" ? "text-ink3" : ""}`}>{t.type === "income" || t.isRefund ? "+" : t.type === "transfer" ? "⇄ " : "−"}{fmt(t.amount)}{t.isRefund ? " refund" : ""}</span>
                       </button>
@@ -751,6 +831,24 @@ export default function Dashboard({ book, setBook, email, onReset }: {
         <Shapes />
       </header>
 
+      {allTags.length > 0 && (
+        <div className="mb-3 flex items-center gap-1.5 overflow-x-auto pb-1 [scrollbar-width:none]" aria-label="Filter by tag">
+          <Tag size={14} className="shrink-0 text-ink3" />
+          {allTags.slice(0, 15).map((x) => {
+            const st = tagOnly.includes(x) ? "only" : tagHide.includes(x) ? "hide" : "";
+            return (
+              <button key={x} type="button" onClick={() => cycleTag(x)} aria-pressed={!!st} title="Tap: only · tap again: hide · again: off"
+                className={`shrink-0 rounded-full px-3 py-1 text-xs font-semibold ${st === "only" ? "bg-ink text-card" : st === "hide" ? "bg-pop-pink/15 text-pop-pink line-through" : "border border-line bg-card text-ink2"}`}>
+                #{x}
+              </button>
+            );
+          })}
+          {(tagOnly.length > 0 || tagHide.length > 0) && <button type="button" onClick={() => { setTagOnly([]); setTagHide([]); }} className="shrink-0 px-2 text-xs font-semibold text-ink3 underline">Clear</button>}
+        </div>
+      )}
+      {(tagOnly.length > 0 || tagHide.length > 0) && (
+        <p className="mb-3 text-xs font-medium text-ink2">Showing {tagOnly.length ? `only ${tagOnly.map((x) => `#${x}`).join(" + ")}` : "everything"}{tagHide.length ? `, hiding ${tagHide.map((x) => `#${x}`).join(", ")}` : ""}. Every number below follows this filter.</p>
+      )}
       <div className="mb-5 flex flex-wrap items-center gap-3">
         <PeriodSwitch value={period} onChange={setPeriod} />
         <button onClick={() => setForm("customize")} className="flex h-11 items-center gap-2 rounded-full border border-line bg-card px-4 text-sm font-semibold shadow-card">
@@ -762,6 +860,7 @@ export default function Dashboard({ book, setBook, email, onReset }: {
             { label: "Export to Excel", icon: <FileSpreadsheet size={16} />, run: () => exportExcel(book).catch((e) => fail(e)) },
             { label: "Print / save as PDF", icon: <Printer size={16} />, run: () => window.print() },
             { label: `${now.getFullYear()} Money Wrapped`, icon: <Sparkles size={16} />, run: () => setForm("wrapped") },
+            { label: "Salary & Flexipay", icon: <Landmark size={16} />, run: () => setForm("salary") },
             ...(social ? [{ label: "Friends", icon: <Users size={16} />, run: () => setPeople("friends") }] : []),
           ]} />
         <motion.button whileTap={{ scale: 0.9, rotate: 20 }} onClick={() => setDark(!dark)} aria-label="Toggle theme"
@@ -774,6 +873,8 @@ export default function Dashboard({ book, setBook, email, onReset }: {
         </motion.button>
       </div>
 
+      <LeftToSpend period={period} room={room} />
+
       {/* ---------- KPIs ---------- */}
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4 lg:gap-4">
         <Kpi i={0} pop="orange" icon={<Wallet size={18} />} label="Spent" value={kpi.cur.spent} prev={kpi.prev.spent} word={word} goodUp={false} />
@@ -783,6 +884,7 @@ export default function Dashboard({ book, setBook, email, onReset }: {
       </div>
 
       <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: 0.4 }} className="mt-4 flex gap-2 overflow-x-auto pb-2 [scrollbar-width:none]">
+        {room.month.free > 0 && <Chip icon={<Wallet size={14} className="text-pop-green" />}>Left to spend: <b className="text-ink">{fmt(Math.max(0, room.month.perDay))}</b>/day</Chip>}
         {chips.projected !== null && period !== "day" && <Chip icon={<Flame size={14} className="text-pop-orange" />}>At this pace: <b className="text-ink">{fmtShort(chips.projected)}</b> by end of {period}</Chip>}
         {chips.jump.cat && chips.jump.pct > 0 && <Chip icon={<Lightbulb size={14} className="text-pop-yellow" />}><b className="text-ink">{chips.jump.cat}</b> up {chips.jump.pct.toFixed(0)}% vs {word}</Chip>}
         <Chip icon={<Repeat size={14} className="text-pop-purple" />}>Subscriptions cost <b className="text-ink">{fmt(chips.subsYear)}</b>/year</Chip>
@@ -800,13 +902,19 @@ export default function Dashboard({ book, setBook, email, onReset }: {
         { label: "Add EMI / SIP / bill", icon: <Repeat size={18} />, run: () => { setEditRec(null); setForm("recurring"); } },
         { label: "Cards & settings", icon: <Settings size={18} />, run: () => setForm("settings") },
         { label: "Set budgets", icon: <PieChart size={18} />, run: () => setForm("budgets") },
+        { label: "New trip", icon: <Plane size={18} />, run: () => setTripOpen("new") },
         { label: "Customize layout", icon: <SlidersHorizontal size={18} />, run: () => setForm("customize") },
         { label: `${now.getFullYear()} Money Wrapped ✨`, icon: <Sparkles size={18} />, run: () => setForm("wrapped") },
       ]} />
       <QuickAdd key={editTxn?.id ?? (payPreset ? `pay-${payPreset.account}` : "new")} open={adding || !!editTxn || !!payPreset}
         onClose={() => { setAdding(false); setEditTxn(null); setPayPreset(null); }}
         editing={editTxn ?? payPreset ?? undefined} onAdd={editTxn ? saveTxnEdit : add} onDelete={editTxn ? () => removeTxn(editTxn.id) : undefined}
-        cards={cards} onAddCard={addCard} txns={book.txns} social={social} demo={demo} onSocialChange={setSocial} onInvite={() => setPeople("invite")} />
+        cards={cards} onAddCard={addCard} txns={book.txns} social={social} demo={demo} onSocialChange={setSocial} onInvite={() => setPeople("invite")}
+        trips={trips} allTags={allTags} customOptions={book.customOptions} onAddOption={addOption} />
+      <TripSheet key={tripOpen === "new" ? "trip-new" : `trip-${tripOpen?.id ?? "none"}`} open={!!tripOpen} trip={tripOpen === "new" ? null : tripOpen}
+        txns={rawTxns} dark={dark} social={social} onClose={() => setTripOpen(null)} onSave={persistTrip} onDelete={removeTrip}
+        onAddMember={addMember} onRemoveMember={removeMember}
+        onOpenTxn={(t) => { setTripOpen(null); const id = sharedSplitId(t); if (id) setOpenSplit(id); else setEditTxn(t); }} />
       <RecurringForm key={editRec?.id ?? "new-rec"} open={form === "recurring"} onClose={closeForms} initial={editRec ?? undefined}
         pastCount={editRec ? txns.filter((t) => t.recurringId === editRec.id).length : 0}
         onSave={editRec ? saveRecEdit : (r) => saveRecurring(r)} onDelete={editRec ? () => removeRec(editRec.id!) : undefined} />
@@ -821,7 +929,7 @@ export default function Dashboard({ book, setBook, email, onReset }: {
         <InviteSheet open={people === "invite"} onClose={() => setPeople(null)} social={social} demo={demo} onChange={setSocial} />
         <FriendSheet key={`fr-${friendPage ?? "none"}`} friend={friendPage} social={social} T={T} onClose={() => setFriendPage(null)}
           onOpenSplit={(id) => { setFriendPage(null); setOpenSplit(id); }} />
-        <SplitSheet key={openSplit ?? "none"} split={social.splits.find((x) => x.id === openSplit) ?? null} social={social} demo={demo}
+        <SplitSheet key={openSplit ?? "none"} split={social.splits.find((x) => x.id === openSplit) ?? null} social={social} demo={demo} trips={trips}
           cards={cards} onAddCard={addCard} onChange={setSocial} onClose={() => setOpenSplit(null)} />
         <UpdatesSheet open={updates.length > 0 || freshNudges.length > 0} updates={updates} extra={freshNudges} social={social} demo={demo} onChange={setSocial}
           onClose={() => {
@@ -840,8 +948,10 @@ export default function Dashboard({ book, setBook, email, onReset }: {
           {myName && nameError(myName) && <p className="mt-1 text-xs text-pop-pink">{nameError(myName)}</p>}
         </Modal>
       </>}
-      <SettingsSheet key={`st-${form === "settings"}`} open={form === "settings"} onClose={closeForms} cards={cards} salaryCutoff={book.salaryCutoff ?? null} onSave={saveCardsSettings} />
+      <SettingsSheet key={`st-${form === "settings"}`} open={form === "settings"} onClose={closeForms} cards={cards} salaryCutoff={book.salaryCutoff ?? null} onSave={saveCardsSettings} demo={demo} />
       <CustomizeSheet key={`cz-${form === "customize"}`} open={form === "customize"} onClose={closeForms} sections={sections} layout={layout} onSave={persistLayout} />
+      <SalaryForm key={`sal-${form === "salary"}`} open={form === "salary"} onClose={closeForms} initial={book.salary}
+        onSave={(salary) => saveCardsSettings({ salary }).then(closeForms)} />
       <BalanceForm key={`bal-${book.openingBalance}`} open={form === "balance"} onClose={closeForms} initial={book.openingBalance} onSave={saveBalance} />
       <AnimatePresence>
         {toast && (
@@ -980,5 +1090,68 @@ function Shapes() {
       <motion.div animate={{ rotate: 360 }} transition={{ duration: 18, repeat: Infinity, ease: "linear" }} className="absolute bottom-24 right-2 h-12 w-12 rounded-[14px] bg-pop-blue" />
       <motion.div {...float(4, 6)} className="absolute left-36 top-40 h-6 w-6 rounded-full bg-ink" />
     </div>
+  );
+}
+
+/** Under the tabs: salary + Flexipay minus commitments, then spent vs left for the chosen period. */
+function LeftToSpend({ period, room }: { period: Period; room: ReturnType<typeof spendingRoom> }) {
+  const row = (label: string, v: number, strong = false) => (
+    <div className={`flex justify-between gap-3 ${strong ? "font-bold" : "text-ink2"}`}><span>{label}</span><span className="tabular-nums">{fmt(v)}</span></div>
+  );
+  const bar = (spent: number, budget: number) => (
+    <div className="mt-2 h-2 overflow-hidden rounded-full bg-soft">
+      <div className={`h-full rounded-full ${spent > budget ? "bg-pop-pink" : "bg-pop-lime"}`} style={{ width: `${budget > 0 ? Math.min(100, (spent / budget) * 100) : 100}%` }} />
+    </div>
+  );
+  const headline = (left: number, note: string) => (
+    <p className="text-2xl font-black tracking-tight tabular-nums">
+      {left >= 0 ? <>{fmt(left)} <span className="text-sm font-semibold text-ink3">left {note}</span></> : <span className="text-pop-pink">{fmt(-left)} over <span className="text-sm font-semibold">{note}</span></span>}
+    </p>
+  );
+  const box = "mb-5 rounded-[24px] border border-line bg-card p-4 shadow-card text-sm";
+  if (period === "day" || period === "week") {
+    const r = period === "day" ? room.day : room.week;
+    return (
+      <div className={box}>
+        {headline(r.left, period === "day" ? "to spend today" : "to spend this week")}
+        {bar(r.spent, r.budget)}
+        <p className="mt-2 text-xs text-ink3">You can spend {fmt(Math.max(0, r.budget))} {period === "day" ? "today" : "this week"} and have spent {fmt(r.spent)} · from {fmt(room.month.left)} left this month after commitments</p>
+      </div>
+    );
+  }
+  const r = period === "year" ? room.year : room.month;
+  return (
+    <div className={box}>
+      {headline(r.left, period === "year" ? "to spend this year" : "to spend this month")}
+      {bar(r.spent, r.free)}
+      <div className="mt-3 space-y-1">
+        {row("Salary + Flexipay", r.income)}
+        {row("− Commitments (EMIs, SIPs, FD/RD, savings, rent, bills, subs)", r.commitments)}
+        {row("= Free to spend", r.free, true)}
+        {row("Spent so far", r.spent)}
+      </div>
+      <p className="mt-2 text-xs font-semibold text-ink2">
+        {r.left > 0 ? ("perDay" in r ? `${fmt(r.perDay)} a day for the ${r.daysLeft} days left` : `${fmt(room.year.perMonth)} a month for the ${room.year.monthsLeft} months left`) : "Nothing left to spend for now"}
+      </p>
+    </div>
+  );
+}
+
+/** 👤 → Salary & Flexipay: monthly amounts for "left to spend" (a month where you log salary uses what you logged). */
+function SalaryForm({ open, onClose, initial, onSave }: { open: boolean; onClose: () => void; initial?: Book["salary"]; onSave: (s: NonNullable<Book["salary"]>) => Promise<void> }) {
+  const [salary, setSalary] = useState(initial?.salary ? String(initial.salary) : "");
+  const [flexi, setFlexi] = useState(initial?.flexipay ? String(initial.flexipay) : "");
+  const [busy, setBusy] = useState(false);
+  const field = "w-full rounded-2xl border border-line bg-soft px-3 py-3 text-base outline-none focus:border-ink focus:bg-card";
+  return (
+    <Modal open={open} onClose={onClose} title="Salary & Flexipay" busy={busy} onSubmit={async () => { setBusy(true); try { await onSave({ salary: Number(salary) || 0, flexipay: Number(flexi) || 0 }); } finally { setBusy(false); } }}>
+      <div className="space-y-2">
+        <label className="block space-y-1"><span className="text-xs font-medium text-ink3">Monthly salary (in hand) ₹</span>
+          <input autoFocus inputMode="numeric" value={salary} onChange={(e) => setSalary(e.target.value.replace(/[^\d]/g, ""))} className={field} /></label>
+        <label className="block space-y-1"><span className="text-xs font-medium text-ink3">Monthly Flexipay ₹</span>
+          <input inputMode="numeric" value={flexi} onChange={(e) => setFlexi(e.target.value.replace(/[^\d]/g, ""))} className={field} /></label>
+        <p className="text-xs text-ink3">Used for &quot;left to spend&quot;: each month, until you log that month&apos;s salary (then the logged amount counts), and × 12 for the year.</p>
+      </div>
+    </Modal>
   );
 }

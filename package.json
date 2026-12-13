@@ -8,13 +8,15 @@
     "start": "next start",
     "lint": "eslint",
     "test": "node --import tsx scripts/selftest.ts",
-    "check": "next typegen && tsc --noEmit && eslint && node --import tsx scripts/selftest.ts && node --import tsx scripts/selftest-friends.ts && node --import tsx scripts/selftest-splits.ts && node --import tsx scripts/selftest-games.ts",
+    "check": "next typegen && tsc --noEmit && eslint && node --import tsx scripts/selftest.ts && node --import tsx scripts/selftest-friends.ts && node --import tsx scripts/selftest-splits.ts && node --import tsx scripts/selftest-games.ts && node --import tsx scripts/selftest-voice.ts",
     "db:push": "supabase db push --remote",
     "db:local": "supabase migration up --local",
     "deploy": "npm run check && next build && npx vercel deploy --prod"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.119.2",
+    "@vercel/analytics": "^2.0.1",
+    "@vercel/speed-insights": "^2.1.1",
     "canvas-confetti": "^1.9.4",
     "echarts": "^6.1.0",
     "echarts-for-react": "^3.1.0",
@@ -22,6 +24,7 @@
     "motion": "^14.14.0",
     "next": "16.4.6",
     "pdfjs-dist": "6.5.438",
+    "posthog-js": "^1.458.9",
     "react": "19.3.0",
     "react-dom": "19.3.0",
     "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"

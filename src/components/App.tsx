@@ -4,6 +4,7 @@ import type { Session } from "@supabase/supabase-js";
 import { AnimatePresence, MotionConfig, motion } from "motion/react";
 import { Loader2, Sparkles, Wand2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
+import posthog from "posthog-js";
 import { demoBook, type Book } from "@/lib/data";
 import { clearBook, importBook, loadBook, setOpeningBalance, supabase } from "@/lib/store";
 import Dashboard from "@/components/Dashboard";
@@ -19,6 +20,12 @@ export default function App() {
     const { data } = supabase.auth.onAuthStateChange((_e, s) => setSession(s));
     return () => data.subscription.unsubscribe();
   }, []);
+  const uid = session === undefined ? undefined : (session?.user.id ?? null);
+  useEffect(() => {
+    if (!posthog.__loaded || uid === undefined) return;
+    if (uid) posthog.identify(uid); // Supabase id only, never email
+    else posthog.reset();
+  }, [uid]);
   if (session === undefined) return <Splash />;
   return <MotionConfig reducedMotion="user">{session ? <Account key={session.user.id} session={session} /> : <AuthScreen />}</MotionConfig>;
 }

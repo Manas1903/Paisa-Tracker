@@ -95,6 +95,7 @@ export function Leaderboard({ social, onSocial, mine, goals, now, demo = false, 
             </div>
             <div className="mt-1.5 flex flex-wrap gap-1 pl-7 text-[11px] text-ink2">
               <span className={pill}>saves {r.stats.savingsRate ?? "–"}%</span>
+              {r.stats.leftPct != null && <span className={pill}>kept {r.stats.leftPct}% free</span>}
               <span className={pill}>invests {r.stats.investRate ?? "–"}%</span>
               {r.stats.grade && <span className={pill}>grade {r.stats.grade}</span>}
               {r.stats.level != null && <span className={pill}>Lv {r.stats.level}</span>}

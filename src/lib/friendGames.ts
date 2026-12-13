@@ -8,7 +8,7 @@ import type { Challenge, ChallengeKind, SharedStats, Social } from "./social";
 import { fairScoreOf, monthKey } from "./fairscore";
 import { trackingSince } from "./insights";
 import { ymd } from "./dates";
-import { friendSummary } from "./splits";
+import { friendName, friendSummary } from "./splits";
 
 /** A this-or-that question; "share" = % of someone's spending (shown without a +/- sign). */
 export type GameQuestion = Omit<Question, "unit"> & { unit?: Question["unit"] | "share" | "score" | "days" };
@@ -28,7 +28,6 @@ const EMOJI: Record<string, string> = {
 };
 const emoji = (cat: string) => EMOJI[cat] ?? "💸";
 const shuffle = <T,>(xs: T[]) => [...xs].sort(() => Math.random() - 0.5);
-const nameOf = (social: Social, id: string) => social.friends.find((f) => f.id === id)?.name ?? social.names[id] ?? "Friend";
 
 /** Friends who share with me and have published stats for this month. */
 export function sharingFriends(social: Social, now: Date) {
@@ -69,6 +68,7 @@ export function friendQuestions(social: Social, mine: Record<string, number>, no
       a: { name: c1, emoji: emoji(c1), value: theirs[c1] }, b: { name: c2, emoji: emoji(c2), value: theirs[c2] } });
     for (const q of [
       vs(f, "who saved a bigger share of their income, you or {f}?", "share", me.savingsRate, f.stats.savingsRate),
+      vs(f, "who has more of their free-to-spend money left this month, you or {f}?", "share", me.leftPct, f.stats.leftPct),
       vs(f, "who invested a bigger share of their income, you or {f}?", "share", me.investRate, f.stats.investRate),
       vs(f, "who has the higher fair score, you or {f}?", "score", me.fairScore, f.stats.fairScore),
       vs(f, "who is on the longer low-spend streak, you or {f}?", "days", me.streak, f.stats.streak),
@@ -158,7 +158,7 @@ export function nudges(social: Social, now: Date): { id: string; text: string }[
     else if (dFair >= NUDGE_MIN_PTS) out.push({ id: `nudge:${f.id}:${month}:fair`, text: `${f.name}'s fair score is up ${dFair} pts on last month` });
   }
   for (const c of social.challenges) if (c.to === social.me && c.status === "pending")
-    out.push({ id: `nudge:challenge:${c.id}`, text: `${nameOf(social, c.from)} challenged you: ${CHALLENGE_INFO[c.kind].name.toLowerCase()}${c.target != null ? ` (${c.target}%)` : ""}` });
+    out.push({ id: `nudge:challenge:${c.id}`, text: `${friendName(social, c.from)} challenged you: ${CHALLENGE_INFO[c.kind].name.toLowerCase()}${c.target != null ? ` (${c.target}%)` : ""}` });
   return out;
 }
 

@@ -9,6 +9,8 @@ export type Txn = {
   type: TxnType;
   isRefund?: boolean; // a statement credit that reverses an expense; amount stays positive in storage
   importId?: string; importLabel?: string; // set on rows saved by one statement import (file name), so the import can be removed as a whole
+  tags?: string[]; // free labels on top of the one category (search + dashboard filter); private
+  tripId?: string; // the trip this spend belongs to
   category: string;
   merchant: string;
   mode: Mode;
@@ -63,14 +65,22 @@ export const CATEGORIES = [
 ] as const;
 export const OTHER_COLOR = { light: "#a3a29b", dark: "#6b6a64" };
 
+/** Colours for your own categories (and Health etc.), picked by name so each keeps its colour everywhere. */
+const EXTRA_COLORS = [
+  { light: "#0e9aa7", dark: "#2bb5c1" }, { light: "#b07c2a", dark: "#c99540" }, { light: "#7a5cc4", dark: "#9a80e0" },
+  { light: "#c2457a", dark: "#d9669a" }, { light: "#4d8b31", dark: "#6aa84f" }, { light: "#3a6ea5", dark: "#5a8fc8" },
+];
 export const colorOf = (cat: string, dark: boolean) => {
-  const c = CATEGORIES.find((x) => x.name === cat) ?? OTHER_COLOR;
+  let c: { light: string; dark: string } | undefined = CATEGORIES.find((x) => x.name === cat);
+  if (!c && cat !== "Other") { let h = 0; for (const ch of cat) h = (h * 31 + ch.charCodeAt(0)) >>> 0; c = EXTRA_COLORS[h % EXTRA_COLORS.length]; }
+  c ??= OTHER_COLOR;
   return dark ? c.dark : c.light;
 };
+/** Built-in category or "Other": only for what friends see (shared stats), so personal category names never leave your account. */
 export const displayCategory = (cat: string) => (CATEGORIES.some((c) => c.name === cat) ? cat : "Other");
 
-export type RecurringKind = "Salary" | "EMI" | "SIP" | "FD" | "RD" | "Subscription" | "Bill" | "Rent";
-export const RECURRING_KINDS: RecurringKind[] = ["Salary", "EMI", "SIP", "FD", "RD", "Subscription", "Bill", "Rent"];
+export type RecurringKind = "Salary" | "EMI" | "SIP" | "FD" | "RD" | "Subscription" | "Bill" | "Rent" | "Saving";
+export const RECURRING_KINDS: RecurringKind[] = ["Salary", "EMI", "SIP", "FD", "RD", "Saving", "Subscription", "Bill", "Rent"];
 
 export type Recurring = {
   id?: string;
@@ -103,14 +113,37 @@ export type Goal = { id?: string; name: string; target: number; saved: number };
 
 /** Everything one user owns. */
 export type Layout = { order: string[]; hidden: string[] };
+/** A holiday: expenses point at it with Txn.tripId. Destination, dates and budget are optional. */
+/** createdBy/members are user ids (shared trips); a solo trip has just its creator. */
+export type Trip = { id: string; name: string; destination?: string; startsOn?: Date; endsOn?: Date; budget?: number; createdBy?: string; members?: string[] };
+
 export type Book = {
   txns: Txn[]; recurring: Recurring[]; goals: Goal[]; openingBalance: number; started?: boolean; layout?: Layout;
+  trips?: Trip[];
   cards?: CreditCard[];
   stockQuotes?: Record<string, { price: number; updatedAt: string }>;
   budgets?: Record<string, number>; // monthly limit per category
   creditScores?: CreditScore[];
   salaryCutoff?: number | null; // salary on/after this day of month counts for the next month (null = off)
+  salary?: { salary: number; flexipay: number }; // monthly, from the profile menu ("left to spend")
+  customOptions?: CustomOptions; // own categories / modes (per user, every device)
 };
+
+/** Custom categories per type ("expense", "income", "invest") and custom payment modes ("mode"). */
+export type CustomOptions = Record<string, string[]>;
+/** Union of two option sets: trimmed, empty dropped, first spelling kept (case-insensitive), at most 60 names of 80 chars per list. */
+export function mergeOptions(a: CustomOptions, b: CustomOptions): CustomOptions {
+  const out: CustomOptions = {};
+  for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) {
+    const seen = new Set<string>(); const list: string[] = [];
+    for (const raw of [...(a[k] ?? []), ...(b[k] ?? [])]) {
+      const v = String(raw).trim().slice(0, 80);
+      if (v && !seen.has(v.toLowerCase())) { seen.add(v.toLowerCase()); list.push(v); }
+    }
+    if (list.length) out[k] = list.slice(0, 60);
+  }
+  return out;
+}
 
 /** Transactions as the month maths should see them: late-month salary moves to the 1st of the next month.
  *  Real dates stay on the stored rows (lists, editing, bank balance). */
@@ -124,6 +157,7 @@ export function forMonthMaths(txns: Txn[], cutoff: number | null | undefined): T
 export function kindDefaults(kind: RecurringKind, name: string): Pick<Recurring, "type" | "category"> {
   if (kind === "Salary") return { type: "income", category: "Salary" };
   if (kind === "SIP" || kind === "FD" || kind === "RD") return { type: "invest", category: kind === "SIP" ? name : kind };
+  if (kind === "Saving") return { type: "invest", category: "Savings" }; // to your own savings account: set aside, not spent
   return { type: "expense", category: { EMI: "EMI", Subscription: "Subscriptions", Bill: "Bills", Rent: "Rent" }[kind] };
 }
 
@@ -153,7 +187,7 @@ export const monthlyDayRule = (day: number) => day >= 29
   : `BYMONTHDAY=${day}`;
 
 /** Months elapsed since start for this date, or null when the item is not active then. */
-function activeMonth(r: Recurring, d: Date) {
+export function activeMonth(r: Recurring, d: Date) {
   const n = monthsBetween(r.start, d); // 0 = first month
   if (n < 0 || (r.tenure !== undefined && n >= r.tenure)) return null;
   return n;
@@ -304,9 +338,15 @@ export function demoBook(now = new Date()): Book {
   const dinner = new Date(now.getFullYear(), now.getMonth(), Math.max(1, now.getDate() - 3), 21);
   txns.push({ id: "split1", date: dinner, amount: 1200, type: "expense", category: "Food", merchant: "Toit", mode: "UPI",
     split: [{ name: "Neha", amount: 1200, settled: false }, { name: "Kunal", amount: 1200, settled: false }] });
+  // A Goa trip last month (trip page + "Trip: Goa" slice) and a few tags (dashboard filter).
+  const tripDay = (d: number) => new Date(now.getFullYear(), now.getMonth() - 1, 12 + d, 13);
+  const trips: Trip[] = [{ id: "trip1", name: "Goa", destination: "North Goa", startsOn: tripDay(0), endsOn: tripDay(3), budget: 30000, createdBy: "me", members: ["me", "riya"] }];
+  ([[0, 9800, "Stay", "Airbnb Anjuna", "stay"], [0, 6400, "Transport", "IndiGo", "flight"], [1, 1850, "Food", "Britto's"], [2, 2200, "Entertainment", "Scuba Goa"], [3, 1400, "Transport", "Scooter rental"]] as const)
+    .forEach(([d, amount, category, merchant, tag], i) => txns.push({ id: `trip1-${i}`, date: tripDay(d), amount, type: "expense", category, merchant, mode: "UPI", tripId: "trip1", tags: tag ? ["goa", tag] : ["goa"] }));
+  for (const t of txns) if (t.type === "expense" && /uber|ola/i.test(t.merchant) && t.date.getDay() % 6) t.tags = ["office"];
   const monthsBack = (n: number) => new Date(now.getFullYear(), now.getMonth() - n, 5).toLocaleDateString("en-CA");
   return {
-    txns, recurring, goals: demoGoals(), openingBalance: 150000, salaryCutoff: DEFAULT_SALARY_CUTOFF,
+    txns, recurring, goals: demoGoals(), openingBalance: 150000, salaryCutoff: DEFAULT_SALARY_CUTOFF, trips,
     cards: [
       { name: DEMO_CARD, limit: 200000, dueDay: 10, statementDay: 22, rewards: { base: 1, bonus: [{ match: "amazon|flipkart", rate: 5 }] } },
       // Brochure-backed demo card to make the cap-aware recommendation visible in preview.
@@ -370,3 +410,11 @@ export function importBatches(txns: Txn[]) {
   }
   return [...by.values()].sort((a, b) => b.to.getTime() - a.to.getTime());
 }
+
+/** "Goa trip, Food" → ["goa trip", "food"]: trimmed, lowercased, no "#", no duplicates, at most 12. */
+export const cleanTags = (text: string | string[]) =>
+  [...new Set((Array.isArray(text) ? text : text.split(",")).map((t) => t.trim().replace(/^#+/, "").toLowerCase().slice(0, 30)).filter(Boolean))].slice(0, 12); // 12 × 30 chars fits the DB cap (400)
+
+/** Dashboard tag filter: keep rows having every "only" tag and none of the "hide" tags. */
+export const filterByTags = (txns: Txn[], only: string[], hide: string[]) =>
+  !only.length && !hide.length ? txns : txns.filter((t) => only.every((x) => t.tags?.includes(x)) && !hide.some((x) => t.tags?.includes(x)));

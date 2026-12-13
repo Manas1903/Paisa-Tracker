@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Paisa Tracker Features</title>
+<meta name="claude:search" content="An illustrated feature guide for a personal finance tracker app. It walks through each feature with short explanations, small charts and where to find it in the app: voice entry from an iPhone shortcut, budgets, trips, split bills with friends, credit cards, investments and statement import. Like a product tour or user manual.">
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -108,9 +109,9 @@ a:focus-visible, button:focus-visible { outline: 2px solid var(--purple); outlin
 <div class="wrap">
   <header class="hero">
     <div>
-      <div class="eyebrow"><span>Feature guide · 29 November 2026</span><span class="pill"><b>₹</b>Paisa Tracker</span></div>
+      <div class="eyebrow"><span>Feature guide · 13 December 2026</span><span class="pill"><b>₹</b>Paisa Tracker</span></div>
       <h1>Everything your money app <span class="mark">can do.</span></h1>
-      <p class="lede">Newest first: friends, shared splits and friend games (28 Nov), then cards, stocks, FDs/RDs, loans and imports (25–26 Nov), then everything built before: the dashboard, the motivation features, the mutual fund tracker and the iPhone app.</p>
+      <p class="lede">Newest first: voice entry from the back of your iPhone (13 Dec), left to spend (9 Dec), trips, tags and your own categories (3 Dec), then friends, shared splits and friend games (28 Nov), then cards, stocks, FDs/RDs, loans and imports (25–26 Nov), then everything built before: the dashboard, the motivation features, the mutual fund tracker and the iPhone app.</p>
       <div class="hero-meta">
         <span class="chip">Live: <strong><a href="https://paisa-tracker-app.vercel.app" target="_blank" rel="noopener">paisa-tracker-app.vercel.app</a></strong></span>
         <span class="chip">Cost <strong>₹0</strong></span>
@@ -119,6 +120,97 @@ a:focus-visible, button:focus-visible { outline: 2px solid var(--purple); outlin
     </div>
     <div class="shapes" aria-hidden="true"><div class="s s1"></div><div class="s s2"></div><div class="s s3"></div><div class="s s4"></div><div class="s s5"></div></div>
   </header>
+
+  <!-- ===================== 13 DEC ===================== -->
+  <section class="sec" aria-labelledby="voice">
+    <div class="sec-head"><h2 id="voice">Voice entry</h2><span class="tag">13 Dec · new</span><p>Double-tap the back of your iPhone and say it</p></div>
+    <div class="grid">
+      <article class="card wide">
+        <div class="card-top"><span class="tile t-purple">🎙</span><div><div class="rank">1 · voice</div><h3>Say it, check it, saved</h3></div></div>
+        <p>Double-tap the back of the iPhone (or say "Hey Siri, Paisa Voice"), speak, tap Done. You see one line to check, tap it, and it's saved. Everything you can do with an expense by hand works by voice, with exactly the same rules.</p>
+        <div class="flow">"Dinner 1800 split with Riya and Aman, Goa trip"
+→ <em>Add ₹1,800 Dinner · Food · UPI · 13 Dec · Riya owes ₹600, Aman owes ₹600 · trip Goa</em>  [tap to save]</div>
+        <ul>
+          <li><b>Add</b>: amount, what, category, how you paid (UPI, cash, a named card), date ("kal" = yesterday), tags, trip</li>
+          <li><b>Split</b>: friends on the app or name-only, equal / custom / "Riya owes all", "Riya paid"; naming a trip splits with everyone on it unless you say "just mine"</li>
+          <li><b>Change &amp; delete</b>: "change yesterday's Swiggy to 520", "move the dinner to Goa trip", "delete last expense"; if several match, you pick one</li>
+          <li><b>Settle &amp; bills</b>: "Riya paid me back 450" (oldest bills first), "paid rent" marks the Coming up bill paid</li>
+          <li><b>Undo</b>: "undo" reverses the last voice action, even a delete</li>
+          <li>A new category or card you name is added for you, marked "(new)"; the best-card hint shows when another card would earn more</li>
+        </ul>
+        <div class="where">Set up <span>Cards &amp; settings → Voice entry → Create token</span><span>Shortcut "Paisa Voice"</span><span>Settings → Accessibility → Touch → Back Tap</span></div>
+      </article>
+      <article class="card">
+        <div class="card-top"><span class="tile t-lime">×5</span><div><div class="rank">2 · several at once</div><h3>Up to 5 things in one go</h3></div></div>
+        <p>"Swiggy 200 and Uber 150 cash, and paid rent": one line to check, everything saved together (or nothing), and one "undo" takes it all back.</p>
+      </article>
+      <article class="card">
+        <div class="card-top"><span class="tile t-orange">अ</span><div><div class="rank">3 · your language</div><h3>English, Hinglish, Hindi…</h3></div></div>
+        <p>Speak how you talk. Pick the Shortcut's dictation language (English (India) for Hinglish, Hindi for Hindi); entries are always saved with your own category, card and friend names.</p>
+      </article>
+      <article class="card">
+        <div class="card-top"><span class="tile t-ink">🔑</span><div><div class="rank">4 · private</div><h3>Your token, your data</h3></div></div>
+        <p>A personal token, stored only as a hash, works only for your own expenses, 50 uses a day, revoke anytime. Only your sentence and the names it may pick go to the AI (Gemini, free tier), never your amounts or rows.</p>
+      </article>
+      <article class="card">
+        <div class="card-top"><span class="tile t-green">◔</span><div><div class="rank">fix</div><h3>Your categories on every device</h3></div></div>
+        <p>Categories and payment modes you add are now saved to your account (not just the phone you added them on), so the laptop and both iPhones show the same list. They're yours only; a split shows its category to everyone in it.</p>
+      </article>
+    </div>
+  </section>
+
+  <!-- ===================== 9 DEC ===================== -->
+  <section class="sec" aria-labelledby="left">
+    <div class="sec-head"><h2 id="left">Left to spend</h2><span class="tag">9 Dec · new</span></div>
+    <div class="grid">
+      <article class="card wide">
+        <div class="card-top"><span class="tile t-lime">₹</span><div><div class="rank">1 · left to spend</div><h3>What's really yours to spend</h3></div></div>
+        <p>Right under the Day / Week / Month / Year tabs: your salary + Flexipay, minus your commitments (EMIs, SIPs, FD/RD, rent, bills, subscriptions, paid or not), is what's free to spend. Then what you've spent and what's left, with a bar that turns pink when you go over.</p>
+        <div class="flow">Salary + Flexipay      ₹1,25,000
+− Commitments          ₹71,971
+= Free to spend        ₹53,029
+Spent so far           ₹29,715   → <em>₹23,314 left · ₹1,014 a day for 23 days</em></div>
+        <ul>
+          <li><b>Day</b>: today's allowance (what's left ÷ days left) and what you've spent today</li>
+          <li><b>Week</b>: this week's share and what you've spent this week</li>
+          <li><b>Year</b>: the whole year, and what's left per month</li>
+          <li><b>👤 → Salary &amp; Flexipay</b>: set your regular monthly salary + Flexipay once. Each month uses it; a month you log lower (pay cut, leave) uses the logged amount; bonuses and other extras never count. Year = salary × 12 minus a full year of commitments (monthly ones × 12, yearly ones once).</li>
+          <li>A rent bill you logged against your Rent item isn't counted twice. Only your share of split bills counts, including bills a friend paid that you still owe.</li>
+          <li>Also shows as a "Left to spend: ₹X/day" chip, a "Stay within today's left-to-spend" challenge, a "kept X% free" stat on the friends leaderboard (a percentage, never rupees), and a friend quiz question.</li>
+        </ul>
+        <div class="where">Find it <span>under the period tabs</span></div>
+      </article>
+      <article class="card">
+        <div class="card-top"><span class="tile t-orange">👥</span><div><div class="rank">fix</div><h3>Split an entry after adding it</h3></div></div>
+        <p>Editing an expense now shows your friends, so you can split it later; the shared bill replaces the old entry so nothing counts twice. Friends you've split with by name before show up as one-tap chips.</p>
+      </article>
+    </div>
+  </section>
+
+  <!-- ===================== 3 DEC ===================== -->
+  <section class="sec" aria-labelledby="trips">
+    <div class="sec-head"><h2 id="trips">Trips, tags &amp; your categories</h2><span class="tag">3 Dec · new</span></div>
+    <div class="grid">
+      <article class="card wide">
+        <div class="card-top"><span class="tile t-blue">✈️</span><div><div class="rank">1 · trips</div><h3>What did Goa cost?</h3></div></div>
+        <p>Create a trip (destination, dates and a per-person budget are optional), add friends to it, then pick it when you add an expense: on a shared trip the bill splits equally with everyone by default, and the trip page shows who paid what and who owes whom. Your own non-split trip expenses stay private. The trip page shows the total, budget left, spend per day, where it went (stay, travel, food…) and every bill. On the dashboard the whole trip is one slice, "Trip: Goa", so you see the holiday at a glance. Trip spends count against the trip budget, not your monthly category budgets (they still count in Left to spend: the money did leave). Deleting a trip keeps its expenses.</p>
+        <div class="where">Find it <span>＋ → New trip</span><span>Trips card</span><span>Add expense → trip</span></div>
+      </article>
+      <article class="card">
+        <div class="card-top"><span class="tile t-ink">#</span><div><div class="rank">2 · tags</div><h3>Tags on anything</h3></div></div>
+        <p>Every entry keeps one category, so nothing is counted twice, and can carry as many tags as you like: #office, #gift, #reimbursable. Search finds them; statement imports can tag every row at once. Tags stay private.</p>
+        <div class="where">Find it <span>Add expense → Tags</span></div>
+      </article>
+      <article class="card">
+        <div class="card-top"><span class="tile t-lime">⧩</span><div><div class="rank">3 · filter</div><h3>Filter the whole dashboard</h3></div></div>
+        <p>Tap a tag at the top: once shows only that tag, twice hides it, again turns it off. Every number, chart and list follows.</p>
+      </article>
+      <article class="card">
+        <div class="card-top"><span class="tile t-green">◔</span><div><div class="rank">fix</div><h3>Your own categories everywhere</h3></div></div>
+        <p>Categories you add (like Trip or Stay) now appear by name in Where it went, Money flow and Category vs before, each with its own colour, instead of hiding inside "Other".</p>
+      </article>
+    </div>
+  </section>
 
   <!-- ===================== FRIENDS ===================== -->
   <section class="sec" aria-labelledby="friends">
@@ -281,7 +373,7 @@ Nov  pay the bill ₹30,000      → <em>not spending</em> · bank −₹30,000 
 
       <article class="card">
         <div class="card-top"><span class="tile t-lime">◔</span><div><div class="rank">3 · budgets</div><h3>Monthly budgets</h3></div></div>
-        <p>A limit per category, shown as rings. Orange at 80%, red when over, plus an "ahead of pace" nudge mid-month. The form shows your 3-month average as a hint.</p>
+        <p>A limit per category, shown as rings. Orange at 80%, red when over, plus an "ahead of pace" nudge mid-month. The form shows your 3-month average as a hint. Trip spends stay out of these rings: they count against the trip's own budget, so a holiday flight never turns Transport red.</p>
         <div class="mini">
           <svg class="ring" viewBox="0 0 46 46" aria-label="Food 62%"><circle cx="23" cy="23" r="18" fill="none" stroke="var(--soft)" stroke-width="6"/><circle cx="23" cy="23" r="18" fill="none" stroke="var(--blue)" stroke-width="6" stroke-linecap="round" stroke-dasharray="113" stroke-dashoffset="43" transform="rotate(-90 23 23)"/></svg>
           <svg class="ring" viewBox="0 0 46 46" aria-label="Shopping 86%"><circle cx="23" cy="23" r="18" fill="none" stroke="var(--soft)" stroke-width="6"/><circle cx="23" cy="23" r="18" fill="none" stroke="var(--orange)" stroke-width="6" stroke-linecap="round" stroke-dasharray="113" stroke-dashoffset="16" transform="rotate(-90 23 23)"/></svg>
@@ -460,7 +552,7 @@ Nov  pay the bill ₹30,000      → <em>not spending</em> · bank −₹30,000 
     <div class="sec-head"><h2 id="map">Where things live</h2></div>
     <div class="map">
       <div class="card"><h3><span class="tile t-ink" style="width:32px;height:32px;border-radius:10px;font-size:14px">＋</span>Big ＋ button</h3>
-        <ul><li>Add expense / income, including Flexipay · split with friends</li><li>Invite a friend</li><li>Invest: stocks, FD/RD and funds</li><li>Import statement</li><li>Pay card bill</li><li>Add EMI / SIP / FD / RD / bill</li><li>Cards &amp; settings</li><li>Set budgets</li><li>Customize layout</li><li>Money Wrapped</li></ul></div>
+        <ul><li>Add expense / income, including Flexipay · split with friends</li><li>Invite a friend</li><li>Invest: stocks, FD/RD and funds</li><li>Import statement</li><li>Pay card bill</li><li>Add EMI / SIP / FD / RD / bill</li><li>Cards &amp; settings (incl. Voice entry)</li><li>Set budgets</li><li>Customize layout</li><li>Money Wrapped</li></ul></div>
       <div class="card"><h3><span class="tile t-purple" style="width:32px;height:32px;border-radius:50%;font-size:14px">P</span>Your initial (top right)</h3>
         <ul><li>Customize layout</li><li>Cards &amp; settings</li><li>Edit bank balance</li><li>Calendar reminders</li><li>Export to Excel</li><li>Print / save as PDF</li><li>Money Wrapped</li><li>Friends: share my stats, remove</li><li>Sign out · delete all data</li></ul></div>
       <div class="card"><h3><span class="tile t-lime" style="width:32px;height:32px;border-radius:10px;font-size:14px">☝</span>Tap to edit</h3>

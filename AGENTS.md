@@ -32,7 +32,7 @@ or mis-save money data, and never show a number that isn't true.
 | Vercel | team `test11-c81f`, project `finance-dash`, deployed with the CLI (no Git integration) |
 | Supabase | project "Test1", ref `rqlrjsabmnfxmdfqlftw`, URL `https://rqlrjsabmnfxmdfqlftw.supabase.co` |
 | Auth | email + password, email confirmation ON; Site URL + Redirect URL = the live URL (set in dashboard → Authentication → URL Configuration) |
-| Env vars (Vercel prod + preview) | `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY` (public, type "config") |
+| Env vars (Vercel prod + preview) | `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `NEXT_PUBLIC_POSTHOG_KEY` (public, type "config"); `GEMINI_API_KEY` (Secret, server only) |
 | MF prices | `api.mfapi.in` (free, AMFI data, no CORS) via our relay routes |
 | Stock chart | TejHQ NSE/BSE OHLCV endpoint; daily end-of-day history, no intraday polling or broker connection |
 
@@ -115,6 +115,19 @@ Words: `GLOSSARY.md`. Why shared splits have their own tables: `docs/adr/0001-sh
 - Pass `book.txns` (not the merged list) wherever something is saved, edited or de-duplicated.
 - Friend page (`sheets/FriendSheet.tsx`, `friendSummary`/`friendTrail` in splits.ts): only splits both people are in; never the friend's own spending.
 - Statement imports tag rows with `import_id`/`import_label` (migration 20261129000000); `importBatches()` + `deleteImport()` power "Past imports".
+- Tags (`transactions.tags`, `cleanTags`/`filterByTags` in data.ts) are private labels on top of the one category; the dashboard tag filter wraps `rawTxns`, so every number follows it. Trips (`trips` table, `transactions.trip_id` with an owner-checked FK, `TripSheet.tsx`/`tripSummary`) can be shared: `trip_members` (creator auto-added), `add_trip_member`/`remove_trip_member`, `splits.trip_id`, members read the trip's shared bills (`can_see_split`), `save_split(..., p_trip)` requires every participant on the trip; own expenses may point at any trip you are a member of (trigger `check_txn_trip`). Migrations 20261203000000 + 20261204000000; security test `scripts/trips-rls.ts` (local DB).
+- `displayCategory()` (built-in or "Other") is only for what friends see (shared stats); your own charts use real category names and `colorOf` gives custom ones a stable colour.
+
+### Voice entry (iPhone Back Tap / Siri Shortcut)
+
+Words: GLOSSARY.md (Voice entry, Custom category). Why it acts as the user: `docs/adr/0002-voice-acts-as-user.md`.
+- Rule: voice does every **expense** action exactly as the app does by hand (add, edit, delete, splits linked/name-only, trips, payment mode/card, settle, Mark paid, undo). Never add voice-only money rules; change the shared logic instead.
+- Flow: Shortcut dictates → `POST /api/voice {token, text}` → `voice_read` (counts 1 of 50/day) → Gemini (`src/lib/voiceAi.ts`, free tier, `GEMINI_MODEL` default flash-lite, only names + spoken text sent) → `plan()` in `src/lib/voice.ts` (pure, reuses splits.ts / due.ts / cards.ts / rows.ts) → options to confirm → `POST {token, plan}` → `voice_write`.
+- DB: migration 20261213010000_voice.sql. `voice_tokens` keeps only a sha256 hash; `voice_become` (never granted) sets `auth.uid()` to the owner, then ops call the app's own functions (`save_split`, `settle_shares`, `delete_split`, trip trigger) or write own rows. `"$new_split"` in later ops/undo = the split created by the same action. Security test: `scripts/voice-rls.ts` (local DB). Planner tests: `scripts/selftest-voice.ts` (in `npm run check`).
+- Server dates: the route sets `process.env.TZ = "Asia/Kolkata"`.
+- UI: Settings → Voice entry (`sheets/VoiceEntry.tsx`), shown only when the PostHog flag `voice-entry` is on.
+- Env: `GEMINI_API_KEY` (Secret; Google AI Studio project with **no billing**), optional `GEMINI_MODEL`.
+- Custom categories/modes: `profiles.custom_options` (per user, migration 20261213000000), merged once from each device's old localStorage copy.
 
 ## Data model
 

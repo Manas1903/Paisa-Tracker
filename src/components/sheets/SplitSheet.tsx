@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { CATEGORIES, type CreditCard } from "@/lib/data";
+import { CATEGORIES, type CreditCard, type Trip } from "@/lib/data";
 import { deleteSplit, saveSplit, setSplitPayment, settleShares, type SharedSplit, type Social } from "@/lib/social";
 import { applyDelete, applySave, applySettle, guessPlan, money, planShares, r2, remaining, type Plan, type Settle, type SplitInput } from "@/lib/splits";
 import { field, Modal } from "@/components/sheets/Forms";
@@ -118,8 +118,8 @@ export function PayMethod({ mode, setMode, account, setAccount, cards, onAddCard
 }
 
 /** View, edit, delete or settle one shared split. Any participant may do any of it. Remount with key={split.id}. */
-export function SplitSheet({ split, social, demo, cards, onAddCard, onChange, onClose }: {
-  split: SharedSplit | null; social: Social; demo?: boolean; cards: CreditCard[]; onAddCard: (name: string) => void;
+export function SplitSheet({ split, social, demo, cards, onAddCard, onChange, onClose, trips = [] }: {
+  split: SharedSplit | null; social: Social; demo?: boolean; cards: CreditCard[]; onAddCard: (name: string) => void; trips?: Trip[];
   onChange: (s: Social) => void; onClose: () => void;
 }) {
   const me = social.me;
@@ -129,6 +129,7 @@ export function SplitSheet({ split, social, demo, cards, onAddCard, onChange, on
   const [total, setTotal] = useState(split ? String(split.total) : "");
   const [merchant, setMerchant] = useState(split?.merchant ?? "");
   const [category, setCategory] = useState(split?.category ?? "Food");
+  const [tripId, setTripId] = useState(split?.tripId ?? "");
   const [date, setDate] = useState(split ? ymd(split.date) : todayYmd());
   const [payer, setPayer] = useState(split?.payer ?? me);
   const [plan, setPlan] = useState<Plan>(guess.plan);
@@ -154,7 +155,7 @@ export function SplitSheet({ split, social, demo, cards, onAddCard, onChange, on
     if (isNaN(when.getTime())) return setErr("Pick a valid date");
     if (payer === me && mode === "Card" && !account) return setErr("Pick or add the card");
     void run(() => saveShared(social, demo, {
-      id: s.id, payer, total: n, date: when, merchant: merchant.trim() || category, category, shares: res.shares,
+      id: s.id, payer, total: n, date: when, merchant: merchant.trim() || category, category, shares: res.shares, tripId: tripId || undefined,
       mine: payer === me ? { mode, account: mode === "Card" ? account : undefined } : undefined,
     }, onChange), true);
   }
@@ -192,6 +193,13 @@ export function SplitSheet({ split, social, demo, cards, onAddCard, onChange, on
             <select value={category} onChange={(e) => setCategory(e.target.value)} aria-label="Category" className={field}>
               {[...new Set([...SPLIT_CATEGORIES, category])].map((c) => <option key={c} className="bg-card">{c}</option>)}
             </select>
+            {/* only trips everyone in this bill is on (the database checks the same) */}
+            {trips.some((t) => s.shares.every((x) => t.members?.includes(x.userId))) && (
+              <select value={tripId} onChange={(e) => setTripId(e.target.value)} aria-label="Trip" className={`${field} col-span-2`}>
+                <option value="">Not part of a trip</option>
+                {trips.filter((t) => s.shares.every((x) => t.members?.includes(x.userId))).map((t) => <option key={t.id} value={t.id}>✈️ {t.name}</option>)}
+              </select>
+            )}
           </div>
           <div className="rounded-2xl bg-soft p-3">
             <ShareEditor total={r2(Number(total) || 0)} people={people} payer={payer} setPayer={setPayer} plan={plan} setPlan={setPlan} custom={custom} setCustom={setCustom} />

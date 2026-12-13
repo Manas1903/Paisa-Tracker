@@ -7,7 +7,7 @@ import type { Book, Txn } from "../src/lib/data";
 import { bankFlow, netWorth } from "../src/lib/insights";
 import type { SharedSplit, Social, SplitUpdate } from "../src/lib/social";
 import { total } from "../src/lib/periods";
-import { friendSummary, friendTrail,
+import { tripBalances, friendSummary, friendTrail,
   applySave, applySettle, describeUpdate, equalShares, friendBalances, partialSettleItems, planShares, remaining, settleAllItems, sharedSplitTxns,
 } from "../src/lib/splits";
 
@@ -150,6 +150,23 @@ ok("update: own share settle reads simply", describeUpdate(up("settled", snap(20
   ok("friend page: November moved +2,500, other months empty", sum.months[10].moved === 2500 && sum.months[10].together === 15000 && sum.months[9].together === 0, sum.months[10]);
   ok("friend page: categories by full bill, biggest first (Food 40%)", sum.categories[0].name === "Food" && sum.categories[0].pct === 40 && sum.categories.length === 3, sum.categories);
   ok("trail: 3 bills oldest first, +3000 +2000 −2500, sums to the total", trail.map((t) => t.open).join(",") === "3000,2000,-2500" && trail.reduce((a, t) => a + t.open, 0) === mine.net, trail.map((t) => t.open));
+}
+
+// --- shared trip: who paid, shares, and open balances net to zero; bills off the trip don't count
+{
+  const d = new Date(2026, 11, 20);
+  const sh = (u: string, a: number, settled = 0) => ({ userId: u, amount: a, settled });
+  const bills: SharedSplit[] = [
+    { id: "t1", payer: "me", total: 3000, date: d, merchant: "Stay", category: "Stay", tripId: "goa", shares: [sh("me", 1000), sh("riya", 1000), sh("aman", 1000, 400)] },
+    { id: "t2", payer: "riya", total: 1500, date: d, merchant: "Cab", category: "Transport", tripId: "goa", shares: [sh("me", 500), sh("riya", 500), sh("aman", 500)] },
+    { id: "t3", payer: "me", total: 999, date: d, merchant: "Not trip", category: "Food", shares: [sh("me", 499), sh("riya", 500)] },
+  ];
+  const so: Social = { me: "me", myName: "You", friends: [], names: { riya: "Riya", aman: "Aman" }, splits: bills, stats: {}, buddies: [], challenges: [], updatesSeenAt: d };
+  const tb = tripBalances(so, "goa"), p = (id: string) => tb.people.find((x) => x.id === id)!;
+  ok("trip: total 4,500 from 2 trip bills only", tb.total === 4500 && tb.bills.length === 2, tb.total);
+  ok("trip: I paid 3,000, share 1,500, get 1,100 (Aman paid 400 back, I owe Riya 500)", p("me").paid === 3000 && p("me").share === 1500 && p("me").open === 1100, p("me"));
+  ok("trip: Riya gets 0 (owes me 1,000, is owed 1,000), Aman owes 1,100", p("riya").open === 0 && p("aman").open === -1100, tb.people);
+  ok("trip: open balances net to zero", tb.people.reduce((a, x) => a + x.open, 0) === 0);
 }
 
 console.log(failed ? `\n${failed} FAILED` : "\nall passed");

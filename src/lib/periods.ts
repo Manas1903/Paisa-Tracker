@@ -1,4 +1,4 @@
-import { expenseAmount, type Txn, type TxnType } from "./data";
+import { CATEGORIES, expenseAmount, type Txn, type TxnType } from "./data";
 import { DAY } from "./dates";
 
 export type Period = "day" | "week" | "month" | "year";
@@ -75,3 +75,26 @@ export function cumulative(txns: Txn[], p: Period, a: Date, b: Date, upTo?: Date
 export const pctChange = (cur: number, prev: number) => (prev === 0 ? null : ((cur - prev) / prev) * 100);
 
 export const PERIOD_WORD: Record<Period, string> = { day: "yesterday", week: "last week", month: "last month", year: "last year" };
+
+// ---------- dashboard breakdowns (Where it went, Money flow, Category vs before) ----------
+
+/** A spend's name in the charts: its trip ("Trip: Goa") when on one, else its own category (custom ones included). */
+export const spendLabel = (t: Txn, tripName: Map<string, string>) => (t.tripId && tripName.has(t.tripId) ? `Trip: ${tripName.get(t.tripId)}` : t.category);
+
+/** "Category vs before": built-in categories, then your own with spending in either period, "Other" last. */
+export function chartCategories(...periods: Map<string, number>[]) {
+  const builtIn = CATEGORIES.map((c) => c.name) as string[];
+  const own = [...new Set(periods.flatMap((m) => [...m.keys()]))].filter((c) => !builtIn.includes(c) && c !== "Other").sort();
+  return [...builtIn, ...own, "Other"];
+}
+
+/** "Where it went": spending by spendLabel plus "Investments", biggest first. Card-bill transfers are left out (not spending). */
+export function outflowTotals(txns: Txn[], a: Date, b: Date, tripName: Map<string, string>) {
+  const sums = new Map<string, number>();
+  for (const t of txns) {
+    if (!inRange(t, a, b) || (t.type !== "expense" && t.type !== "invest")) continue;
+    const name = t.type === "invest" ? "Investments" : spendLabel(t, tripName);
+    sums.set(name, (sums.get(name) ?? 0) + (t.type === "expense" ? expenseAmount(t) : t.amount));
+  }
+  return [...sums].filter(([, value]) => value > 0).map(([name, value]) => ({ name, value })).sort((x, y) => y.value - x.value);
+}

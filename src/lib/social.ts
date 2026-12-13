@@ -13,6 +13,7 @@ export type SharedShare = { userId: string; amount: number; settled: number };
 export type SharedSplit = {
   id: string; payer: string; total: number; date: Date; merchant: string; category: string;
   shares: SharedShare[];
+  tripId?: string; // a bill on a shared trip (every trip member sees it)
   /** Payer only: how I paid. Never visible to other participants. */
   mine?: { mode: string; account?: string };
 };
@@ -25,6 +26,7 @@ export type SplitUpdate = { id: number; splitId: string; actor: string; action: 
 export type SharedStats = {
   month?: string;                 // "2026-11"
   savingsRate?: number;
+  leftPct?: number;               // % of this month's free-to-spend money still left (after commitments)
   investRate?: number;
   fairScore?: number;             // 0–100, see GLOSSARY "Fair score"
   fairParts?: Record<string, number>;
@@ -68,7 +70,7 @@ export async function loadSocial(): Promise<Social> {
   const [people, fr, splits, priv, stats, buddies, ch, prof] = await Promise.all([
     supabase.from("people").select("user_id,display_name"),
     supabase.from("friendships").select("user_id,friend_id,shares_stats,created_at"),
-    supabase.from("splits").select("id,payer,total,date,merchant,category,split_shares(user_id,amount,settled)").order("date", { ascending: false }),
+    supabase.from("splits").select("id,payer,total,date,merchant,category,trip_id,split_shares(user_id,amount,settled)").order("date", { ascending: false }),
     supabase.from("split_private").select("split_id,mode,account"),
     supabase.from("shared_stats").select("user_id,stats"),
     supabase.from("goal_buddies").select("user_id,friend_id,goal_name,progress_pct"),
@@ -82,7 +84,7 @@ export async function loadSocial(): Promise<Social> {
     theyShare: rows.some((x) => x.user_id === r.friend_id && x.friend_id === me && x.shares_stats),
   }));
   const privBy = new Map((check(priv) as { split_id: string; mode: string; account: string | null }[]).map((p) => [p.split_id, p]));
-  type SplitRow = { id: string; payer: string; total: number; date: string; merchant: string; category: string; split_shares: { user_id: string; amount: number; settled: number }[] };
+  type SplitRow = { id: string; payer: string; total: number; date: string; merchant: string; category: string; trip_id: string | null; split_shares: { user_id: string; amount: number; settled: number }[] };
   return {
     me,
     myName: names[me] ?? null,
@@ -93,7 +95,7 @@ export async function loadSocial(): Promise<Social> {
       return {
         id: s.id, payer: s.payer, total: num(s.total), date: new Date(s.date), merchant: s.merchant, category: s.category,
         shares: s.split_shares.map((sh) => ({ userId: sh.user_id, amount: num(sh.amount), settled: num(sh.settled) })),
-        mine: p ? { mode: p.mode, account: p.account ?? undefined } : undefined,
+        mine: p ? { mode: p.mode, account: p.account ?? undefined } : undefined, tripId: s.trip_id ?? undefined,
       };
     }),
     stats: Object.fromEntries((check(stats) as { user_id: string; stats: SharedStats }[]).filter((s) => s.user_id !== me).map((s) => [s.user_id, s.stats])),
@@ -132,10 +134,10 @@ export async function setSharing(me: string, friendId: string, on: boolean) {
 
 // ---------- shared splits ----------
 /** Create (id undefined) or edit. Shares must include the payer and add up to total. Returns the split id. */
-export async function saveSplit(s: { id?: string; payer: string; total: number; date: Date; merchant: string; category: string; shares: { userId: string; amount: number }[] }): Promise<string> {
+export async function saveSplit(s: { id?: string; payer: string; total: number; date: Date; merchant: string; category: string; shares: { userId: string; amount: number }[]; tripId?: string }): Promise<string> {
   return check(await supabase.rpc("save_split", {
     p_id: s.id ?? null, p_payer: s.payer, p_total: s.total, p_date: s.date.toISOString(), p_merchant: s.merchant, p_category: s.category,
-    p_shares: s.shares.map((x) => ({ user_id: x.userId, amount: x.amount })),
+    p_shares: s.shares.map((x) => ({ user_id: x.userId, amount: x.amount })), p_trip: s.tripId ?? null,
   })) as string;
 }
 /** Payer only: remember how I paid (private to me). */
@@ -203,6 +205,8 @@ export function demoSocial(now = new Date()): Social {
         shares: [{ userId: DEMO_ME, amount: 1000, settled: 0 }, { userId: "riya", amount: 1000, settled: 0 }] },
       { id: "s2", payer: "aman", total: 3600, date: d(9), merchant: "Goa cab", category: "Travel",
         shares: [{ userId: DEMO_ME, amount: 1200, settled: 0 }, { userId: "aman", amount: 1200, settled: 0 }, { userId: "riya", amount: 1200, settled: 1200 }] },
+      { id: "s3", payer: "riya", total: 3000, date: new Date(now.getFullYear(), now.getMonth() - 1, 13, 21), merchant: "Beach shack", category: "Food", tripId: "trip1",
+        shares: [{ userId: DEMO_ME, amount: 1500, settled: 0 }, { userId: "riya", amount: 1500, settled: 0 }] },
     ],
     stats: {
       riya: { month, savingsRate: 31, investRate: 18, fairScore: 74, prevFairScore: 66, prevSavingsRate: 24, grade: "A", level: 5, streak: 6, days: days("lzln"),
